@@ -2,28 +2,35 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_04/main.c -o "$build/task"
+./build.sh 03 04
 ```
 
-Демонстрация: в режиме `--demo` видны операции над строками; почтовый пример добавляет отправление `00000000000001` и переводит его в `delivered`. Отчёт `OVERDUE` до отметки показывает эту запись, если местное время уже позже 2 января 2020, 10:00.
+Демо `String` заканчивается строкой `concat: abccc`. Почтовый сценарий отмечает отправление `00000000000001` как `delivered`; до отметки оно попадает в отчёт `OVERDUE`, если местное время позже 2 января 2020, 10:00.
 
 ```bash
-"$build/task" --demo
-"$build/task" < 03/task_04/examples/post-office-commands.txt
+./.build/03/task_04 --demo
+./.build/03/task_04 < 03/task_04/examples/post-office-commands.txt
 ```
 
-Граничные проверки: `list` для пустого отделения печатает `LIST` без записей; адрес отделения с пятизначным индексом вызывает `Invalid input` и ненулевой код.
+### Граничные проверки
+
+Пустое отделение: `list` печатает `LIST` без записей.
 
 ```bash
-printf '%s\n' 'Moscow Tverskaya 1 - 1 125009' list quit | "$build/task"
-if printf '%s\n' 'Moscow Tverskaya 1 - 1 12500' quit | "$build/task"; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_04 < 03/task_04/examples/empty-post-office.txt
+```
+
+Пятизначный индекс отделения: `Invalid input` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_04 < 03/task_04/examples/invalid-office-index.txt; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

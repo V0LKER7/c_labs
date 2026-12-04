@@ -2,29 +2,24 @@
 
 ## Запуск из корня репозитория
 
-Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+Выполните команды из корня `projects/c_labs` в Bash (нужен компилятор `cc`; на macOS — Command Line Tools). `build.sh` только компилирует программу; следующие команды запускают её напрямую.
 
 ```bash
-(
-  set -e
-  build=$(mktemp -d)
-  printf 'Каталог сборки: %s\n' "$build"
-  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_01/main.c -o "$build/task01-01"
+./build.sh 01 01
 
-  # Обычный пример: кратные 10 до 100 (код 0).
-  "$build/task01-01" 10 -h
-  # Граница: шестнадцатеричное представление нуля — 0 (код 0).
-  "$build/task01-01" 0 -s
-  # Переполнение 21!: Error: result does not fit into 64 bits (код 1).
-  if "$build/task01-01" 21 -f; then
-    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
-    exit 1
-  else
-    rc=$?
-    printf 'Код выхода: %s\n' "$rc"
-    test "$rc" -eq 1
-  fi
-)
+# Обычный пример: кратные 10 до 100 включительно (код 0).
+./.build/01/task_01 10 -h
+
+# Граница: шестнадцатеричное представление нуля — 0 (код 0).
+./.build/01/task_01 0 -s
+
+# Переполнение 21!: Error: result does not fit into 64 bits (код 1).
+if ./.build/01/task_01 21 -f; then
+  printf 'Ошибка: ожидался код 1\n' >&2
+  false
+else
+  test "$?" -eq 1
+fi
 ```
 
 ## Условие
@@ -48,106 +43,3 @@
 7. `-a`: считается `x(x+1)/2`, чётный множитель делится заранее, затем проверяется переполнение.
 8. `-f`: цикл умножения с проверкой переполнения (максимум 20!).
 9. Вычисления в функциях `find_multiples`, `classify_number` и т.д. возвращают `status_t`; печать только в `run_*`.
-
-## Сборка из каталога задачи
-
-```
-gcc -std=c99 -Wall -Wextra -pedantic -o task01 main.c
-```
-
-## Примеры из каталога задачи
-
-```
-$ ./task01 10 -h
-10 20 30 40 50 60 70 80 90 100
-```
-
-```
-$ ./task01 150 -h
-No natural numbers up to 100 are multiples of 150
-```
-
-```
-$ ./task01 7 /h
-7 14 21 28 35 42 49 56 63 70 77 84 91 98
-```
-
-```
-$ ./task01 17 -p
-17 is prime
-```
-
-```
-$ ./task01 1 -p
-1 is neither prime nor composite
-```
-
-```
-$ ./task01 100 -p
-100 is composite
-```
-
-```
-$ ./task01 255 -s
-F F
-```
-
-```
-$ ./task01 0 -s
-0
-```
-
-```
-$ ./task01 3 -e
-base 1: 1 1 1
-base 2: 2 4 8
-base 3: 3 9 27
-base 4: 4 16 64
-base 5: 5 25 125
-base 6: 6 36 216
-base 7: 7 49 343
-base 8: 8 64 512
-base 9: 9 81 729
-base 10: 10 100 1000
-```
-
-```
-$ ./task01 11 -e
-stderr: Error: x is out of range for this flag
-```
-
-```
-$ ./task01 100 -a
-5050
-```
-
-```
-$ ./task01 20 -f
-2432902008176640000
-```
-
-```
-$ ./task01 21 -f
-stderr: Error: result does not fit into 64 bits
-```
-
-```
-$ ./task01 -5 -h
-stderr: Error: x must be a non-negative integer
-```
-
-```
-$ ./task01 0 -h
-stderr: Error: x is out of range for this flag
-```
-
-```
-$ ./task01 5 -z
-stderr: Error: unknown flag
-```
-
-```
-$ ./task01 5
-stderr: Usage: ./task01 <x> <flag> or ./task01 <flag> <x>, flags: -h -p -s -e -a -f
-```
-

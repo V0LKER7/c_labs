@@ -2,43 +2,25 @@
 
 ## Запуск из корня репозитория
 
-Выполните блоки по порядку в одной сессии Bash из корня репозитория. Бинарный файл и результаты проверок остаются во временном каталоге `$build`; файлы примеров не меняются.
+Выполните команды в Bash из корня `projects/c_labs`. `./build.sh 02 04` только собирает программу; следующие команды запускают бинарный файл напрямую.
+
+Программа читает список файлов из стандартного ввода.
 
 ```bash
-root=$(pwd -P)
-build=$(mktemp -d)
-examples="$root/02/task_04/examples"
-cc -std=c99 -Wall -Wextra -pedantic -Werror "$root/02/task_04/main.c" -o "$build/task"
-"$build/task" < "$examples/backup-files.txt"
+./build.sh 02 04
+./.build/02/task_04 < ./02/task_04/examples/backup-files.txt
+./.build/02/task_04 < ./02/task_04/examples/zero-capacity.txt
+if ./.build/02/task_04 < ./02/task_04/examples/duplicate-names.txt; then
+    printf '%s\n' 'Ожидалась ошибка для повторяющегося имени' >&2
+    false
+else
+    test "$?" -eq 1
+fi
 ```
 
-Демо: `TOTAL_SIZE 7`, `TOTAL_IMPORTANCE 90`, `FILES 2`, затем `b` и `d` (код 0). Программа читает из стандартного ввода, а не из аргументов.
-
-При нулевой вместимости ничего не выбирается (код 0). Повторяющееся имя файла отклоняется (код 1).
-
-```bash
-printf '%s\n' '1 0' 'x 1 5' > "$build/zero-capacity.txt"
-"$build/task" < "$build/zero-capacity.txt" > "$build/actual.txt"
-printf '%s\n' 'TOTAL_SIZE 0' 'TOTAL_IMPORTANCE 0' 'FILES 0' | diff -u - "$build/actual.txt"
-
-printf '%s\n' '2 3' 'x 1 5' 'x 2 6' > "$build/duplicate.txt"
-status=0
-"$build/task" < "$build/duplicate.txt" 2> "$build/error.txt" || status=$?
-test "$status" -eq 1
-grep -Fx 'Error: invalid input data' "$build/error.txt"
-```
-
-Короткий вариант для штатного демо: `./02/task_04/run.sh` (собирает в `.build` внутри каталога задания).
-
-## Быстрый запуск из каталога задания на macOS
-
-Команда: `./run.sh`.
-
-Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
-
-Читает `examples/backup-files.txt`: выбраны `b` и `d` (размер 7, важность 90). Свой ввод: `./run.sh --interactive < my-backup.txt`; без перенаправления можно вводить с клавиатуры и завершить ввод Ctrl+D.
-
-Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
+- Демо: `TOTAL_SIZE 7`, `TOTAL_IMPORTANCE 90`, `FILES 2`, затем `b` и `d`.
+- Нулевая вместимость: `TOTAL_SIZE 0`, `TOTAL_IMPORTANCE 0`, `FILES 0`, код 0.
+- Повторяющееся имя файла: `Error: invalid input data` в `stderr`, код 1.
 
 ## Условие
 Есть файлы с именем, размером и важностью, накопитель вместимости `capacity`. Нужно выбрать набор файлов с суммарным размером не больше `capacity` и максимальной суммарной важностью (каждый файл не более одного раза). Ввод со стандартного потока: `n capacity`, затем `n` строк `filename size importance`. Вывод:
@@ -56,15 +38,3 @@ FILES k
 - Восстановление: `w = capacity`, `i` от последнего к первому, если `take[i][w]`, файл выбран и `w -= size`. Первый проход считает выбранные файлы и их размер, второй заполняет выделенный массив с конца, чтобы сохранить порядок ввода.
 - `select_files` проверяет положительность количества и размеров, непустые имена без пробелов и их уникальность, а также переполнение размеров таблицы и суммы важности. Имена в `backup_result_t` заимствованы из исходных описаний; `free_result` освобождает только массив результата.
 - При чтении проверяется точное количество полей в каждой строке. После записей допустимы только пробельные символы до EOF; байты NUL недопустимы.
-
-## Сборка из каталога задания
-`cc -std=c99 -Wall -Wextra -pedantic -Werror -o task4 main.c`
-
-## Тесты
-| Ввод | Вывод |
-|---|---|
-| `5 10`, a 5 10, b 4 40, c 6 30, d 3 50, e 11 99 | `TOTAL_SIZE 7`, `TOTAL_IMPORTANCE 90`, `FILES 2`, b, d |
-| `2 3`, big 5 100, big2 9 7 (ничего не помещается) | `0`, `0`, `FILES 0` |
-| `1 0`, x 1 5 (нулевая вместимость) | `0`, `0`, `FILES 0` |
-| `3 7`, x 3 4, y 4 5, z 2 3 | `TOTAL_SIZE 7`, `TOTAL_IMPORTANCE 9`, `FILES 2`, x, y |
-| повторяющиеся имена, размер 0, нехватка полей, нечисловой ввод | ошибка invalid input data, код 1 |

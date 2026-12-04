@@ -2,27 +2,34 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_02/main.c -o "$build/task"
+./build.sh 03 02
 ```
 
-Демонстрация: в двух залах помещаются все четыре доклада; вывод — `4`.
+Демо: в двух залах помещаются все четыре доклада; вывод — `4`.
 
 ```bash
-"$build/task" < 03/task_02/examples/conference-talks.txt
+./.build/03/task_02 < 03/task_02/examples/conference-talks.txt
 ```
 
-Граничные проверки: два доклада с общей границей помещаются в одном зале (вывод `2`); повторный ID вызывает `Invalid schedule input.` и ненулевой код.
+### Граничные проверки
+
+Два доклада с общей границей помещаются в одном зале; вывод — `2`.
 
 ```bash
-printf '2 1\n1 00:00 01:00\n2 01:00 02:00\n' | "$build/task"
-if printf '2 1\n1 00:00 01:00\n1 01:00 02:00\n' | "$build/task"; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_02 < 03/task_02/examples/back-to-back-talks.txt
+```
+
+Повторный ID: `Invalid schedule input.` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_02 < 03/task_02/examples/duplicate-talk-id.txt; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

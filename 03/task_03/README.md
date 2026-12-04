@@ -2,30 +2,40 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_03/main.c -o "$build/task"
+./build.sh 03 03
 ```
 
-Демонстрация: коды для `A`, `B`, `C` — `1`, `01`, `00` соответственно; исходные 7 байт занимают 10 бит (2 байта после округления), экономия — `71.43%`.
+Демо: коды `A`, `B`, `C` — `1`, `01`, `00` соответственно. Исходные 7 байт занимают 10 бит (2 байта после округления), экономия — `71.43%`.
 
 ```bash
-"$build/task" 03/task_03/examples/huffman-sample.txt
+./.build/03/task_03 03/task_03/examples/huffman-sample.txt
 ```
 
-Граничные проверки: для трёх одинаковых байтов строка `65 3 0`, длина — 3 бита; для пустого файла нет строк с кодами, размеры равны нулю. Отсутствующий вход вызывает `Cannot open input file.` и ненулевой код.
+### Граничные проверки
+
+Три одинаковых байта: строка `65 3 0`, длина — 3 бита.
 
 ```bash
-printf 'AAA' > "$build/single.bin"
-"$build/task" "$build/single.bin"
-: > "$build/empty.bin"
-"$build/task" "$build/empty.bin"
-if "$build/task" "$build/missing.bin"; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_03 03/task_03/examples/single-symbol.txt
+```
+
+Пустой файл: нет строк с кодами, размеры и экономия равны нулю.
+
+```bash
+./.build/03/task_03 03/task_03/examples/empty-input.txt
+```
+
+Несуществующий вход: `Cannot open input file.` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_03 03/task_03/examples/missing-input.txt; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

@@ -1,0 +1,13 @@
+1
+kiwi
+2
+2
+3
+4
+5
+6
+.build/03/task_09-word-tree.bst
+7
+.build/03/task_09-word-tree.bst
+8
+0

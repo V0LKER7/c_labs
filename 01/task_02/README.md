@@ -2,29 +2,24 @@
 
 ## Запуск из корня репозитория
 
-Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+Выполните команды из корня `projects/c_labs` в Bash (нужен компилятор `cc`; на macOS — Command Line Tools). `build.sh` только компилирует программу; следующие команды запускают её напрямую.
 
 ```bash
-(
-  set -e
-  build=$(mktemp -d)
-  printf 'Каталог сборки: %s\n' "$build"
-  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_02/main.c -lm -o "$build/task01-02"
+./build.sh 01 02
 
-  # Обычный пример: 15 строк, в частности e series ≈ 2.718254 (код 0).
-  "$build/task01-02" 0.001
-  # Более строгий допуск: gamma limit не сходится, но программа завершится с кодом 0.
-  "$build/task01-02" 0.0001
-  # Нижняя граница: Error: epsilon must be a real number in (0, 1) (код 1).
-  if "$build/task01-02" 0; then
-    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
-    exit 1
-  else
-    rc=$?
-    printf 'Код выхода: %s\n' "$rc"
-    test "$rc" -eq 1
-  fi
-)
+# Обычный пример: 15 строк результатов, e series ≈ 2.718254 (код 0).
+./.build/01/task_02 0.001
+
+# Более строгий допуск: gamma limit не сходится, но программа завершится с кодом 0.
+./.build/01/task_02 0.0001
+
+# Нижняя граница: Error: epsilon must be a real number in (0, 1) (код 1).
+if ./.build/01/task_02 0; then
+  printf 'Ошибка: ожидался код 1\n' >&2
+  false
+else
+  test "$?" -eq 1
+fi
 ```
 
 ## Условие
@@ -40,84 +35,3 @@
 5. √2: предел рекуррентности `x(n+1) = x(n) - x(n)^2/2 + 1`, `x0 = -0.5`; произведение `2^(1/4) * 2^(1/8) * ...` до множителя, отличающегося от 1 меньше чем на eps.
 6. γ: предел `S_m` считается в `long double`, критерий `|S_m - S_(m-1)| * m < eps` (предел сходится как 1/m, поэтому m ограничено 30). Ряд суммируется по блокам `k` от `m^2` до `(m+1)^2 - 1` с оценкой хвоста `2/M + 1/(6 M^2)`.
 7. Если метод не достигает eps (лимит итераций, ограничения double), печатается "no convergence for this epsilon".
-
-## Сборка из каталога задачи
-
-```
-gcc -std=c99 -Wall -Wextra -pedantic -o task02 main.c -lm
-```
-
-## Примеры из каталога задачи
-
-```
-$ ./task02 0.001
-e      limit     2.717618482337
-e      series    2.718253968254
-e      equation  2.718261718750
-pi     limit     3.142359737588
-pi     series    3.142092403684
-pi     equation  3.141113281250
-ln2    limit     0.694086412852
-ln2    series    0.693646431559
-ln2    equation  0.692871093750
-sqrt2  limit     1.414418716807
-sqrt2  product   1.413256602950
-sqrt2  equation  1.414550781250
-gamma  limit     no convergence for this epsilon
-gamma  series    0.577097477188
-gamma  equation  0.578216552734
-```
-
-```
-$ ./task02 0.000001
-e      limit     2.718281180370
-e      series    2.718281801146
-e      equation  2.718282222748
-pi     limit     3.141593402603
-pi     series    3.141593153589
-pi     equation  3.141592502594
-ln2    limit     0.693148096952
-ln2    series    0.693147680559
-ln2    equation  0.693147182465
-sqrt2  limit     1.414213740181
-sqrt2  product   1.414212627526
-sqrt2  equation  1.414213657379
-gamma  limit     no convergence for this epsilon
-gamma  series    0.577215504101
-gamma  equation  no convergence for this epsilon
-```
-
-```
-$ ./task02 0.00000001
-e      limit     2.718281823396
-e      series    2.718281828286
-e      equation  2.718281831592
-pi     limit     3.141592659436
-pi     series    no convergence for this epsilon
-pi     equation  3.141592655331
-ln2    limit     0.693147187719
-ln2    series    0.693147185560
-ln2    equation  0.693147178739
-sqrt2  limit     1.414213560205
-sqrt2  product   1.414213555070
-sqrt2  equation  1.414213564247
-gamma  limit     no convergence for this epsilon
-gamma  series    0.577215663246
-gamma  equation  no convergence for this epsilon
-```
-
-```
-$ ./task02 0
-stderr: Error: epsilon must be a real number in (0, 1)
-```
-
-```
-$ ./task02 abc
-stderr: Error: epsilon must be a real number in (0, 1)
-```
-
-```
-$ ./task02 
-stderr: Usage: ./task02 <epsilon>
-```
-

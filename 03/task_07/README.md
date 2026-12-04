@@ -2,30 +2,35 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_07/main.c -o "$build/task"
+./build.sh 03 07
 ```
 
-Демонстрация: из примера загружаются два жителя, затем добавляется Brown, удаляется Doe и выполняется Undo. Вывод содержит `Undone: 1`; экспортированный список содержит Brown, Doe, Smith в этом порядке.
+Демо: сценарий добавляет Brown, удаляет Doe и выполняет Undo (`Undone: 1`). После экспорта и повторной загрузки в списке идут Brown, Doe, Smith — в этом порядке.
 
 ```bash
-printf '%s\n' 3 'Brown Jane - 31 12 2020 W 50' 5 2 7 6 "$build/saved.txt" 0 |
-  "$build/task" 03/task_07/examples/residents.txt
-cat "$build/saved.txt"
+./.build/03/task_07 03/task_07/examples/residents.txt < 03/task_07/examples/resident-commands-root.txt
+cat .build/03/task_07-residents-saved.txt
 ```
 
-Граничные проверки: Undo без правок даёт `Undone: 0`; дата `29 02 1900` отклоняется с `invalid input at line 1.` и ненулевым кодом.
+### Граничные проверки
+
+Undo без правок даёт `Undone: 0`.
 
 ```bash
-printf '7\n0\n' | "$build/task" 03/task_07/examples/residents.txt
-printf '%s\n' 'Doe John - 29 02 1900 M 0' > "$build/invalid-residents.txt"
-if "$build/task" "$build/invalid-residents.txt" < /dev/null; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_07 03/task_07/examples/residents.txt < 03/task_07/examples/undo-without-edits.txt
+```
+
+Невисокосная дата `29 02 1900`: `invalid input at line 1.` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_07 03/task_07/examples/invalid-residents.txt < /dev/null; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

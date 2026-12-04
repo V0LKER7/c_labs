@@ -2,42 +2,23 @@
 
 ## Запуск из корня репозитория
 
-Выполните блоки по порядку в одной сессии Bash из корня репозитория. Бинарный файл и результаты проверок остаются во временном каталоге `$build`; файлы примеров не меняются.
+Выполните команды в Bash из корня `projects/c_labs`. `./build.sh 02 01` только собирает программу; следующие команды запускают бинарный файл напрямую.
 
 ```bash
-root=$(pwd -P)
-build=$(mktemp -d)
-examples="$root/02/task_01/examples"
-cc -std=c99 -Wall -Wextra -pedantic -Werror "$root/02/task_01/main.c" -o "$build/task"
-IFS= read -r text < "$examples/sample-text.txt"
-"$build/task" -n "$text"
+./build.sh 02 01
+./.build/02/task_01 -n "$(cat ./02/task_01/examples/sample-text.txt)"
+./.build/02/task_01 -r ''
+if ./.build/02/task_01 -c A -5 B; then
+    printf '%s\n' 'Ожидалась ошибка для отрицательного seed' >&2
+    false
+else
+    test "$?" -eq 1
+fi
 ```
 
-Демо: `123abc, !`, код 0.
-
-Пустая строка с `-r` даёт ровно один перевод строки (код 0). Отрицательный seed для `-c` отклоняется (код 1, диагностика в `stderr`).
-
-```bash
-"$build/task" -r '' > "$build/actual.txt"
-printf '\n' | diff -u - "$build/actual.txt"
-
-status=0
-"$build/task" -c A -5 B 2> "$build/error.txt" || status=$?
-test "$status" -eq 1
-grep -Fx 'Error: invalid unsigned number' "$build/error.txt"
-```
-
-Короткий вариант для штатного демо: `./02/task_01/run.sh` (собирает в `.build` внутри каталога задания).
-
-## Быстрый запуск из каталога задания на macOS
-
-Команда: `./run.sh`.
-
-Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
-
-Без аргументов запускает группировку символов: `123abc, !`. Другой флаг: `./run.sh -r Hello`. Параметры стандартного примера находятся в `examples/sample-text.txt`.
-
-Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
+- Демо `-n`: `123abc, !`.
+- `-r ''` выводит пустую строку (один перевод строки).
+- `-c` с seed `-5` выдаёт `Error: invalid unsigned number` в `stderr` и завершается с кодом 1.
 
 ## Условие
 Аргументы: флаг, строка, для `-c` еще `unsigned int` и произвольное число строк.
@@ -56,25 +37,3 @@ grep -Fx 'Error: invalid unsigned number' "$build/error.txt"
 - `concat_random_order`: перемешивание единственного массива указателей на месте по Фишеру–Йетсу через `rand()` после `srand(seed)`, затем копирование строк. Сами строки и `argv` не меняются. Размеры массива и результата проверяются перед выделением памяти.
 - Seed разбирается вручную, только цифры, с проверкой переполнения `unsigned int`.
 - Все функции возвращают `status_t`, результат отдают через параметры.
-
-## Сборка из каталога задания
-`cc -std=c99 -Wall -Wextra -pedantic -Werror -o task1 main.c`
-
-## Тесты
-| Команда | Результат |
-|---|---|
-| `./task1 -l "Hello, World"` | `12` |
-| `./task1 -r Hello` | `olleH` |
-| `./task1 -u abcdefgh` | `aBcDeFgH` |
-| `./task1 -n "a1,b2 c3!"` | `123abc, !` |
-| `./task1 -c A 42 B C D` | `DBAC` |
-| `./task1 -c A 7 B C D` | `CDAB` |
-| `./task1 -c x 42` | `x` |
-| `./task1 -r ""` | пустая строка |
-| `./task1 -l` | ошибка usage, код 1 |
-| `./task1 -x abc` | ошибка unknown flag |
-| `./task1 -l a b` | ошибка usage |
-| `./task1 -c A -5 B` | ошибка invalid unsigned number |
-| `./task1 -c A 99999999999 B` | ошибка invalid unsigned number |
-
-Порядок для `-c` зависит от реализации `rand()` (результаты получены на glibc).

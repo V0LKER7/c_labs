@@ -2,22 +2,20 @@
 
 ## Запуск из корня репозитория
 
-Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске. Программа не принимает входные данные: оба граничных случая выполняются внутри демо. Они не меняют его общий код выхода; обе проверки `grep` должны вернуть 0.
+Выполните команды из корня `projects/c_labs` в Bash (нужен компилятор `cc`; на macOS — Command Line Tools). `build.sh` только компилирует программу; следующие команды запускают её напрямую.
+
+Программа не принимает входные данные: оба граничных случая выполняются внутри демо и не меняют его общий код выхода.
 
 ```bash
-(
-  set -e
-  build=$(mktemp -d)
-  printf 'Каталог сборки: %s\n' "$build"
-  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_06/main.c -lm -o "$build/task01-06"
+./build.sh 01 06
 
-  # Встроенное демо: шесть разделов; 2^10 = 1024 (код 0).
-  "$build/task01-06" > "$build/demo.txt"
-  cat "$build/demo.txt"
-  # Отдельные случаи из того же демо: константа и ошибка области определения.
-  grep -Fxq 'constant 7 at x=0.5: 7' "$build/demo.txt"
-  grep -Fxq '0^-1: argument is outside of function domain' "$build/demo.txt"
-)
+# Встроенное демо: шесть разделов; 2^10 = 1024 (код 0).
+./.build/01/task_06 > .build/01/task_06_demo.txt
+cat .build/01/task_06_demo.txt
+
+# Два граничных случая из вывода демо; обе команды grep должны завершиться с кодом 0.
+grep -Fx 'constant 7 at x=0.5: 7' .build/01/task_06_demo.txt
+grep -Fx '0^-1: argument is outside of function domain' .build/01/task_06_demo.txt
 ```
 
 ## Условие
@@ -37,47 +35,3 @@
 4. `geometric_mean(result, count, ...)`: сумма логарифмов, затем `exp(sum / count)`; ноль даёт 0; отрицательные числа ошибка области определения.
 5. `power_recursive`: `x^n = (x^(n/2))^2` (умножить на x при нечётном n), отрицательная степень через `1 / x^(-n)`, 0 в отрицательной степени и переполнение возвращают статус.
 6. `find_root_bisection`: проверяется смена знака на концах, интервал делится пополам, пока длина больше eps.
-
-## Сборка из каталога задачи
-
-```
-gcc -std=c99 -Wall -Wextra -pedantic -o task06 main.c -lm
-```
-
-## Примеры из каталога задачи
-
-```
-$ ./task06 
--- 6.1 convex polygon
-square     convex
-arrow      not convex
-pentagram  not convex
-two points error: invalid argument
--- 6.2 polynomial
-x^3 - 2x^2 + 5 at x=2: 5
-constant 7 at x=0.5: 7
-negative degree: invalid argument
--- 6.3 kaprekar numbers
-base 10 kaprekar: 1 9 45 55 297
-base 16 kaprekar: FF 1
-invalid digit: invalid number representation
--- 6.4 geometric mean
-geometric mean of 1 3 9: 3
-geometric mean of 4 9: 6
-negative number: argument is outside of function domain
--- 6.5 fast power
-2^10 = 1024
-2^-3 = 0.125
-1.5^7 = 17.0859
-0^-1: argument is outside of function domain
-10^1000: overflow
--- 6.6 bisection
-x^2-2=0 on [0,2], eps=0.01: 1.4179687500
-cos(x)-x=0 on [0,1], eps=0.01: 0.7382812500
-x^3-x-2=0 on [1,2], eps=0.01: 1.5195312500
-x^2-2=0 on [0,2], eps=1e-09: 1.4142135619
-cos(x)-x=0 on [0,1], eps=1e-09: 0.7390851337
-x^3-x-2=0 on [1,2], eps=1e-09: 1.5213797069
-x^2-2=0 on [2,3]: root is not bracketed by the interval
-```
-

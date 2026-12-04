@@ -2,30 +2,36 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_06/main.c -o "$build/task" -lm
+./build.sh 03 06
 ```
 
-Демонстрация: после меню выводятся `Longest path: A7 5` и `Most total dwell: A7 30`.
+Демо: после меню выводятся `Longest path: A7 5` и `Most total dwell: A7 30`.
 
 ```bash
-"$build/task" 03/task_06/examples/stop-start.txt 03/task_06/examples/stop-finish.txt \
+./.build/03/task_06 03/task_06/examples/stop-start.txt 03/task_06/examples/stop-finish.txt \
   < 03/task_06/examples/transport-queries.txt
 ```
 
-Граничные проверки: две остановки с нулевой стоянкой дают `Most total dwell: A7 0`; одна начальная остановка без конечной вызывает `A7: invalid route or conflicting timestamps` и ненулевой код.
+### Граничные проверки
+
+Обе стоянки нулевой длительности: `Most total dwell: A7 0`.
 
 ```bash
-printf '0 0\nA7 29.02.2024 12:00:00 29.02.2024 12:00:00 S\n' > "$build/start.txt"
-printf '3 4\nA7 29.02.2024 12:00:01 29.02.2024 12:00:01 E\n' > "$build/finish.txt"
-printf '9\n0\n' | "$build/task" "$build/start.txt" "$build/finish.txt"
-if "$build/task" "$build/start.txt" < /dev/null; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_06 03/task_06/examples/zero-dwell-start.txt 03/task_06/examples/zero-dwell-finish.txt \
+  < 03/task_06/examples/transport-queries.txt
+```
+
+Маршрут без конечной остановки: `A7: invalid route or conflicting timestamps` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_06 03/task_06/examples/zero-dwell-start.txt < /dev/null; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

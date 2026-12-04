@@ -2,29 +2,36 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_09/main.c -o "$build/task"
+./build.sh 03 09
 ```
 
-Демонстрация с запятой и переводом строки как разделителями: `Count: 2` для `kiwi`, `Depth: 3`, затем `Saved.` и `Loaded.`. Команды `6`–`7` сохраняют и восстанавливают корень `kiwi` с левым потомком `apple`, у которого есть правый потомок `fig`.
+Демо: с запятой и переводом строки как разделителями `kiwi` даёт `Count: 2`, глубина — `Depth: 3`. Сценарий выводит `Saved.` и `Loaded.`: восстанавливается корень `kiwi` с левым потомком `apple`, у которого есть правый потомок `fig`.
 
 ```bash
-printf '%s\n' 1 kiwi 5 6 "$build/tree.bst" 7 "$build/tree.bst" 8 0 |
-  "$build/task" 03/task_09/examples/words.txt ',' '\n'
+./.build/03/task_09 03/task_09/examples/words.txt ',' '\n' \
+  < 03/task_09/examples/word-queries-root.txt
+cat .build/03/task_09-word-tree.bst
 ```
 
-Граничные проверки: для пустого текста выводятся `Depth: 0` и `No words.`; аргумент-разделитель из двух букв `ab` вызывает `Invalid data.` и ненулевой код.
+### Граничные проверки
+
+Пустой текст: `Depth: 0` и `No words.`.
 
 ```bash
-: > "$build/empty.txt"
-printf '5\n8\n0\n' | "$build/task" "$build/empty.txt"
-if "$build/task" 03/task_09/examples/words.txt ab < /dev/null; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_09 03/task_09/examples/empty-text.txt < 03/task_09/examples/empty-tree-queries.txt
+```
+
+Разделитель `ab` из двух букв: `Invalid data.` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_09 03/task_09/examples/words.txt ab < /dev/null; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

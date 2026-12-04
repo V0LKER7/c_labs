@@ -2,29 +2,34 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_08/main.c -o "$build/task"
+./build.sh 03 08
 ```
 
-Демонстрация: пять строк вывода — `x^2+2x+1`, `9`, `2x+2`, `x^3+x` и `x-1`.
+Демо: пять строк вывода — `x^2+2x+1`, `9`, `2x+2`, `x^3+x` и `x-1`.
 
 ```bash
-"$build/task" 03/task_08/examples/polynomial-commands.txt
+./.build/03/task_08 03/task_08/examples/polynomial-commands.txt
 ```
 
-Граничные проверки: `Diff()` на исходном нулевом сумматоре даёт `0`; деление на нулевой многочлен вызывает `division by zero` и ненулевой код.
+### Граничные проверки
+
+`Diff()` на исходном нулевом сумматоре даёт `0`.
 
 ```bash
-printf 'Diff();\n' > "$build/zero.txt"
-"$build/task" "$build/zero.txt"
-printf 'Div(x,0);\n' > "$build/div-zero.txt"
-if "$build/task" "$build/div-zero.txt"; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_08 03/task_08/examples/zero-derivative.txt
+```
+
+Деление на нулевой многочлен: `division by zero` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_08 03/task_08/examples/divide-by-zero.txt; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

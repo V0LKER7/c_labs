@@ -2,31 +2,36 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_10/main.c -o "$build/task"
+./build.sh 03 10
 ```
 
-Демонстрация: в выходном файле корень `A`, его дети `B` и `C` с отступом в два пробела, более глубокие узлы — с большим отступом (полный вывод ниже).
+Демо: в выходном файле корень `A`, дети `B` и `C` с отступом в два пробела, более глубокие узлы — с большим отступом (полный вывод ниже).
 
 ```bash
-"$build/task" 03/task_10/examples/tree-expressions.txt "$build/trees.txt"
-cat "$build/trees.txt"
+./.build/03/task_10 03/task_10/examples/tree-expressions.txt .build/03/task_10-trees.txt
+cat .build/03/task_10-trees.txt
 ```
 
-Граничные проверки: один лист `Leaf` без завершающего перевода строки даёт строку `Leaf` с переводом строки; `A()` отклоняется с `Invalid expression on line 1` и ненулевым кодом.
+### Граничные проверки
+
+Один лист `Leaf` без завершающего перевода строки даёт строку `Leaf` с переводом строки.
 
 ```bash
-printf 'Leaf' > "$build/leaf.txt"
-"$build/task" "$build/leaf.txt" "$build/leaf-tree.txt"
-cat "$build/leaf-tree.txt"
-printf 'A()\n' > "$build/invalid-tree.txt"
-if "$build/task" "$build/invalid-tree.txt" "$build/invalid-output.txt"; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_10 03/task_10/examples/single-leaf.txt .build/03/task_10-leaf-tree.txt
+cat .build/03/task_10-leaf-tree.txt
+```
+
+Пустой список детей `A()`: `Invalid expression on line 1` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_10 03/task_10/examples/invalid-expression.txt .build/03/task_10-invalid-output.txt; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

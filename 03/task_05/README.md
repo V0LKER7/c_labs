@@ -2,31 +2,37 @@
 
 ## Запуск из корня репозитория
 
-Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+Выполняйте команды из `projects/c_labs`. Нужен `cc` (на macOS — `xcode-select --install`). Сначала соберите задачу:
 
 ```bash
-build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_05/main.c -o "$build/task"
+./build.sh 03 05
 ```
 
-Демонстрация: поиск по группе находит Anna Reed, а в трассировке две строки: `Anna Reed | MAI 01 | 4.80` и `Reed Anna`.
+Демо: поиск по группе находит Anna Reed, а в трассировке две строки — `Anna Reed | MAI 01 | 4.80` и `Reed Anna`.
 
 ```bash
-"$build/task" 03/task_05/examples/students.txt "$build/trace.txt" \
+./.build/03/task_05 03/task_05/examples/students.txt .build/03/task_05-student-trace.txt \
   < 03/task_05/examples/student-commands.txt
-cat "$build/trace.txt"
+cat .build/03/task_05-student-trace.txt
 ```
 
-Граничные проверки: поиск отсутствующего ID даёт `No students found.`; строка с четырьмя оценками вместо пяти вызывает `Invalid student record at line 1.` и ненулевой код.
+### Граничные проверки
+
+Отсутствующий ID: `No students found.`; файл трассировки остаётся пустым.
 
 ```bash
-printf 'find id 999\nquit\n' |
-  "$build/task" 03/task_05/examples/students.txt "$build/not-found-trace.txt"
-printf '%s\n' '1 Anna Reed MAI 4 5 5 5' > "$build/invalid-students.txt"
-if "$build/task" "$build/invalid-students.txt" "$build/invalid-trace.txt" < /dev/null; then
-  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+./.build/03/task_05 03/task_05/examples/students.txt .build/03/task_05-not-found-trace.txt \
+  < 03/task_05/examples/missing-student-query.txt
+```
+
+Четыре оценки вместо пяти: `Invalid student record at line 1.` и ненулевой код выхода.
+
+```bash
+if ./.build/03/task_05 03/task_05/examples/invalid-students.txt .build/03/task_05-invalid-trace.txt < /dev/null; then
+  printf 'Ожидался код выхода 1, но программа завершилась успешно.\n' >&2
   false
 else
-  printf 'Код выхода: %s\n' "$?"
+  test "$?" -eq 1
 fi
 ```
 

@@ -2,36 +2,28 @@
 
 ## Запуск из корня репозитория
 
-Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+Выполните команды из корня `projects/c_labs` в Bash (нужен компилятор `cc`; на macOS — Command Line Tools). `build.sh` только компилирует программу; следующие команды запускают её напрямую.
+
+Готовые входные файлы лежат в `01/task_08/examples/`, результаты сохраняются в `.build/01/`.
 
 ```bash
-(
-  set -e
-  build=$(mktemp -d)
-  printf 'Каталог сборки: %s\n' "$build"
-  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_08/main.c -o "$build/task01-08"
+./build.sh 01 08
 
-  # Обычный пример: 0012 в базе 3 — это 5, Ff в базе 16 — это 255 (код 0).
-  printf '0012\tFf\n' > "$build/numbers.txt"
-  "$build/task01-08" "$build/numbers.txt" "$build/out.txt"
-  cat "$build/out.txt"
-  printf '12 3 5\nFF 16 255\n' | diff - "$build/out.txt"
-  # Отрицательный ноль нормализуется в 0 с основанием 2 (код 0).
-  printf '%s\n' '-000' > "$build/zero.txt"
-  "$build/task01-08" "$build/zero.txt" "$build/out.txt"
-  cat "$build/out.txt"
-  printf '0 2 0\n' | diff - "$build/out.txt"
-  # Символ $ недопустим: Bad token: 1$ и сообщение Error (код 1).
-  printf '%s\n' '1$' > "$build/bad.txt"
-  if "$build/task01-08" "$build/bad.txt" "$build/out.txt"; then
-    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
-    exit 1
-  else
-    rc=$?
-    printf 'Код выхода: %s\n' "$rc"
-    test "$rc" -eq 1
-  fi
-)
+# Обычный пример: строки «12 3 5» и «FF 16 255» (код 0).
+./.build/01/task_08 01/task_08/examples/mixed-base-numbers.txt .build/01/task_08_bases.txt
+cat .build/01/task_08_bases.txt
+
+# Отрицательный ноль нормализуется в строку «0 2 0» (код 0).
+./.build/01/task_08 01/task_08/examples/negative-zero.txt .build/01/task_08_zero.txt
+cat .build/01/task_08_zero.txt
+
+# Символ $ недопустим: Bad token: 1$ и сообщение Error (код 1).
+if ./.build/01/task_08 01/task_08/examples/invalid-digit.txt .build/01/task_08_invalid_result.txt; then
+  printf 'Ошибка: ожидался код 1\n' >&2
+  false
+else
+  test "$?" -eq 1
+fi
 ```
 
 ## Условие
@@ -44,50 +36,3 @@
 2. Лексемы читаются динамическим буфером.
 3. `analyze_number`: приводит буквы к верхнему регистру, учитывает необязательный "-", находит максимальную цифру (минимальное основание = max + 1, но не меньше 2), пропускает ведущие нули (число из одних нулей даёт "0"), считает значение в `uint64_t` с проверкой переполнения.
 4. Некорректная лексема или переполнение прекращают обработку с сообщением (плохая лексема печатается в stderr).
-
-## Сборка из каталога задачи
-
-```
-gcc -std=c99 -Wall -Wextra -pedantic -o task08 main.c
-```
-
-## Примеры из каталога задачи
-
-Для примеров создайте `numbers.txt` с `0012 1010<LF>  zz<TAB>Ff 0 000 -1A<LF>7 9 Z` и `bad.txt` с `1$`. `<TAB>` и `<LF>` обозначают табуляцию и перевод строки.
-
-```
-$ ./task08 numbers.txt out.txt
-[out.txt]
-12 3 5
-1010 2 10
-ZZ 36 1295
-FF 16 255
-0 2 0
-0 2 0
--1A 11 -21
-7 8 7
-9 10 9
-Z 36 35
-```
-
-```
-$ ./task08 bad.txt out.txt
-stderr: Bad token: 1$
-stderr: Error: token is not a valid number in any base from 2 to 36
-```
-
-```
-$ ./task08 missing.txt out.txt
-stderr: Error: cannot open file
-```
-
-```
-$ ./task08 numbers.txt ./numbers.txt
-stderr: Error: input and output paths must differ
-```
-
-```
-$ ./task08 numbers.txt
-stderr: Usage: ./task08 <input> <output>
-```
-
