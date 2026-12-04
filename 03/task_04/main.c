@@ -51,9 +51,11 @@ static Status string_order(const String *a, const String *b, int *out)
 
 static Status string_equal(const String *a, const String *b, int *out)
 {
-    if (!out || !string_valid(a) || !string_valid(b)) return INVALID;
-    *out = strcmp(a->data, b->data) == 0;
-    return OK;
+    if (!out) return INVALID;
+    int order;
+    Status status = string_order(a, b, &order);
+    if (status == OK) *out = order == 0;
+    return status;
 }
 
 static Status string_copy(const String *src, String *out)
@@ -435,6 +437,7 @@ static Status interactive(void)
     if (s == OK) {
         puts("Commands: add city street house building flat index weight id created-date created-time deadline-date deadline-time");
         puts("          find ID | remove ID | mark-delivered ID | list | delivered | overdue | quit");
+        puts("Deadline is the delivery due time; mark-delivered does not record an actual delivery time.");
         do {
             s = read_line(line, sizeof line);
             if (s == OK) {

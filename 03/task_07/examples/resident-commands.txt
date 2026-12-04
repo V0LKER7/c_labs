@@ -1,0 +1,13 @@
+2
+Doe * - * * * * *
+3
+Brown Jane - 31 12 2020 W 50
+5
+2
+7
+6
+residents-saved.txt
+8
+residents-saved.txt
+1
+0

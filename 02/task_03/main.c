@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -49,6 +50,11 @@ static status_t read_file(const char *path, char **data, size_t *size)
     size_t received = 0;
     do {
         if (length == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                free(buffer);
+                fclose(file);
+                return STATUS_NO_MEMORY;
+            }
             char *tmp = realloc(buffer, capacity * 2);
             if (tmp == NULL) {
                 free(buffer);
@@ -62,8 +68,7 @@ static status_t read_file(const char *path, char **data, size_t *size)
         length += received;
     } while (received > 0);
     int failed = ferror(file);
-    fclose(file);
-    if (failed) {
+    if (fclose(file) != 0 || failed) {
         free(buffer);
         return STATUS_READ_ERROR;
     }
@@ -85,8 +90,11 @@ static int matches_at(const char *text, const char *substring, size_t length)
 static status_t append_match(match_t **matches, size_t *count, size_t *capacity, size_t line, size_t column)
 {
     if (*count == *capacity) {
-        size_t new_capacity = *capacity == 0 ? 8 : *capacity * 2;
-        match_t *tmp = realloc(*matches, new_capacity * sizeof(match_t));
+        if (*capacity > SIZE_MAX / sizeof **matches / 2) {
+            return STATUS_NO_MEMORY;
+        }
+        size_t new_capacity = *capacity == 0 ? 1 : *capacity * 2;
+        match_t *tmp = realloc(*matches, new_capacity * sizeof **matches);
         if (tmp == NULL) {
             return STATUS_NO_MEMORY;
         }
@@ -127,7 +135,8 @@ static status_t find_matches(const char *text, size_t text_size, const char *sub
     return STATUS_OK;
 }
 
-static status_t search_file(const char *path, const char *substring, file_result_t *result)
+static status_t search_file(const char *path, const char *substring, size_t substring_size,
+                            file_result_t *result)
 {
     char *data = NULL;
     size_t size = 0;
@@ -141,7 +150,7 @@ static status_t search_file(const char *path, const char *substring, file_result
     if (result->status != STATUS_OK) {
         return STATUS_OK;
     }
-    result->status = find_matches(data, size, substring, str_len(substring), &result->matches, &result->count);
+    result->status = find_matches(data, size, substring, substring_size, &result->matches, &result->count);
     free(data);
     return result->status == STATUS_NO_MEMORY ? STATUS_NO_MEMORY : STATUS_OK;
 }
@@ -157,7 +166,7 @@ void free_results(file_result_t *results, size_t count)
     free(results);
 }
 
-status_t find_in_files(file_result_t **results, const char *substring, size_t file_count, ...)
+static status_t validate_search(file_result_t **results, const char *substring, size_t file_count)
 {
     if (results == NULL || substring == NULL) {
         return STATUS_NULL_ARGUMENT;
@@ -168,28 +177,66 @@ status_t find_in_files(file_result_t **results, const char *substring, size_t fi
     if (file_count == 0) {
         return STATUS_BAD_ARGUMENTS;
     }
-    file_result_t *array = calloc(file_count, sizeof(file_result_t));
+    if (file_count > SIZE_MAX / sizeof(file_result_t) || file_count > SIZE_MAX / sizeof(const char *)) {
+        return STATUS_NO_MEMORY;
+    }
+    return STATUS_OK;
+}
+
+static status_t find_in_path_array(file_result_t **results, const char *substring, size_t file_count,
+                                    const char *const *paths)
+{
+    status_t status = validate_search(results, substring, file_count);
+    if (status != STATUS_OK) {
+        return status;
+    }
+    if (paths == NULL) {
+        return STATUS_NULL_ARGUMENT;
+    }
+    for (size_t i = 0; i < file_count; i++) {
+        if (paths[i] == NULL) {
+            return STATUS_NULL_ARGUMENT;
+        }
+        if (paths[i][0] == '\0') {
+            return STATUS_BAD_ARGUMENTS;
+        }
+    }
+    file_result_t *array = malloc(file_count * sizeof *array);
     if (array == NULL) {
         return STATUS_NO_MEMORY;
     }
-    status_t status = STATUS_OK;
-    va_list args;
-    va_start(args, file_count);
-    for (size_t i = 0; i < file_count && status == STATUS_OK; i++) {
-        const char *path = va_arg(args, const char *);
-        if (path == NULL) {
-            status = STATUS_NULL_ARGUMENT;
-        } else {
-            status = search_file(path, substring, &array[i]);
+    size_t substring_size = str_len(substring);
+    for (size_t i = 0; i < file_count; i++) {
+        status = search_file(paths[i], substring, substring_size, &array[i]);
+        if (status != STATUS_OK) {
+            free_results(array, i + 1);
+            return status;
         }
-    }
-    va_end(args);
-    if (status != STATUS_OK) {
-        free_results(array, file_count);
-        return status;
     }
     *results = array;
     return STATUS_OK;
+}
+
+/* Each variadic argument must have type const char *. */
+status_t find_in_files(file_result_t **results, const char *substring, size_t file_count, ...)
+{
+    status_t status = validate_search(results, substring, file_count);
+    if (status != STATUS_OK) {
+        return status;
+    }
+    const char **paths = malloc(file_count * sizeof *paths);
+    if (paths == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    va_list args;
+    va_start(args, file_count);
+    for (size_t i = 0; i < file_count; i++) {
+        paths[i] = va_arg(args, const char *);
+    }
+    va_end(args);
+    status = find_in_path_array(results, substring, file_count, paths);
+    free(paths);
+    return status;
 }
 
 static const char *status_message(status_t status)
@@ -206,7 +253,7 @@ static const char *status_message(status_t status)
     case STATUS_EMPTY_SUBSTRING:
         return "substring must not be empty";
     case STATUS_BAD_ARGUMENTS:
-        return "usage: <substring> <file1> [file2 ... file5]";
+        return "usage: <substring> <file1> [file2 ...]";
     default:
         return "unknown error";
     }
@@ -227,34 +274,36 @@ static void print_results(const file_result_t *results, size_t count)
     }
 }
 
+static status_t run_search(int argc, char *argv[], file_result_t **results, size_t *file_count)
+{
+    if (argc < 3) {
+        return STATUS_BAD_ARGUMENTS;
+    }
+    if ((uintmax_t)(argc - 2) > SIZE_MAX / sizeof(const char *)) {
+        return STATUS_NO_MEMORY;
+    }
+    *file_count = (size_t)(argc - 2);
+    if (*file_count == 1) {
+        const char *path = argv[2];
+        return find_in_files(results, argv[1], 1, path);
+    }
+    const char **paths = malloc(*file_count * sizeof *paths);
+    if (paths == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    for (size_t i = 0; i < *file_count; i++) {
+        paths[i] = argv[i + 2];
+    }
+    status_t status = find_in_path_array(results, argv[1], *file_count, paths);
+    free(paths);
+    return status;
+}
+
 int main(int argc, char *argv[])
 {
-    if (argc < 3 || argc > 7) {
-        fprintf(stderr, "Error: %s\n", status_message(STATUS_BAD_ARGUMENTS));
-        return 1;
-    }
-    size_t file_count = (size_t)(argc - 2);
+    size_t file_count = 0;
     file_result_t *results = NULL;
-    status_t status = STATUS_BAD_ARGUMENTS;
-    switch (file_count) {
-    case 1:
-        status = find_in_files(&results, argv[1], 1, argv[2]);
-        break;
-    case 2:
-        status = find_in_files(&results, argv[1], 2, argv[2], argv[3]);
-        break;
-    case 3:
-        status = find_in_files(&results, argv[1], 3, argv[2], argv[3], argv[4]);
-        break;
-    case 4:
-        status = find_in_files(&results, argv[1], 4, argv[2], argv[3], argv[4], argv[5]);
-        break;
-    case 5:
-        status = find_in_files(&results, argv[1], 5, argv[2], argv[3], argv[4], argv[5], argv[6]);
-        break;
-    default:
-        break;
-    }
+    status_t status = run_search(argc, argv, &results, &file_count);
     if (status != STATUS_OK) {
         fprintf(stderr, "Error: %s\n", status_message(status));
         return 1;

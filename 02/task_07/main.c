@@ -1,5 +1,7 @@
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -39,10 +41,17 @@ status_t norm_inf(const double *coords, size_t dimension, const void *params, do
     if (coords == NULL || result == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
+    if (dimension == 0) {
+        return STATUS_INVALID_ARGUMENT;
+    }
     double max_value = 0.0;
     for (size_t i = 0; i < dimension; i++) {
-        if (fabs(coords[i]) > max_value) {
-            max_value = fabs(coords[i]);
+        if (!isfinite(coords[i])) {
+            return STATUS_INVALID_ARGUMENT;
+        }
+        double value = fabs(coords[i]);
+        if (value > max_value) {
+            max_value = value;
         }
     }
     *result = max_value;
@@ -55,14 +64,66 @@ status_t norm_p(const double *coords, size_t dimension, const void *params, doub
         return STATUS_NULL_ARGUMENT;
     }
     const p_norm_params_t *settings = params;
-    if (settings->p < 1.0 - settings->eps) {
+    if (!isfinite(settings->p) || settings->p < 1.0 ||
+        !isfinite(settings->eps) || settings->eps < 0.0) {
         return STATUS_INVALID_ARGUMENT;
     }
-    double sum = 0.0;
-    for (size_t i = 0; i < dimension; i++) {
-        sum += pow(fabs(coords[i]), settings->p);
+    double scale;
+    status_t status = norm_inf(coords, dimension, NULL, &scale);
+    if (status != STATUS_OK) {
+        return status;
     }
-    *result = pow(sum, 1.0 / settings->p);
+    double length = 0.0;
+    if (scale > 0.0) {
+        double sum = 0.0;
+        for (size_t i = 0; i < dimension; i++) {
+            sum += pow(fabs(coords[i]) / scale, settings->p);
+        }
+        length = scale * pow(sum, 1.0 / settings->p);
+        if (!isfinite(length)) {
+            return STATUS_INVALID_ARGUMENT;
+        }
+    }
+    *result = length;
+    return STATUS_OK;
+}
+
+/* A = L L^T. Check all pivots, not just the form along the given vector. */
+static status_t cholesky(const double *matrix, size_t n, double eps, long double *lower)
+{
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j <= i; j++) {
+            long double entry = matrix[i * n + j];
+            long double mirror = matrix[j * n + i];
+            if (!isfinite(entry) || !isfinite(mirror)) {
+                return STATUS_INVALID_ARGUMENT;
+            }
+            if (fabsl(entry - mirror) > eps) {
+                return STATUS_NOT_POSITIVE_DEFINITE;
+            }
+            if (entry != mirror) {
+                entry = entry / 2 + mirror / 2;
+            }
+            long double diagonal = entry;
+            for (size_t k = 0; k < j; k++) {
+                entry -= lower[i * n + k] * lower[j * n + k];
+            }
+            if (!isfinite(entry)) {
+                return STATUS_INVALID_ARGUMENT;
+            }
+            if (i == j) {
+                /* Cancellation can leave a small positive residue for a zero pivot. */
+                long double roundoff = j == 0 ? 0.0L :
+                    fabsl(diagonal) * (4.0L * j * LDBL_EPSILON);
+                if (entry <= roundoff) {
+                    return STATUS_NOT_POSITIVE_DEFINITE;
+                }
+                lower[i * n + j] = sqrtl(entry);
+            } else {
+                lower[i * n + j] = entry / lower[j * n + j];
+            }
+        }
+    }
     return STATUS_OK;
 }
 
@@ -75,19 +136,41 @@ status_t norm_matrix(const double *coords, size_t dimension, const void *params,
     if (settings->matrix == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
-    double form = 0.0;
-    for (size_t i = 0; i < dimension; i++) {
-        double row_product = 0.0;
+    if (dimension == 0 || !isfinite(settings->eps) || settings->eps < 0.0) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+    if (dimension > SIZE_MAX / sizeof(long double) / dimension) {
+        return STATUS_NO_MEMORY;
+    }
+    double scale;
+    status_t status = norm_inf(coords, dimension, NULL, &scale);
+    if (status != STATUS_OK) {
+        return status;
+    }
+    long double *lower = malloc(dimension * dimension * sizeof(*lower));
+    if (lower == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    status = cholesky(settings->matrix, dimension, settings->eps, lower);
+    long double length = 0.0L;
+    if (status == STATUS_OK && scale > 0.0) {
         for (size_t j = 0; j < dimension; j++) {
-            row_product += settings->matrix[i * dimension + j] * coords[j];
+            long double component = 0.0L;
+            for (size_t i = j; i < dimension; i++) {
+                component += lower[i * dimension + j] * ((long double)coords[i] / scale);
+            }
+            length = hypotl(length, component);
         }
-        form += row_product * coords[i];
+        length *= scale;
+        if (!isfinite(length) || length > DBL_MAX) {
+            status = STATUS_INVALID_ARGUMENT;
+        }
     }
-    if (form < -settings->eps) {
-        return STATUS_NOT_POSITIVE_DEFINITE;
+    free(lower);
+    if (status == STATUS_OK) {
+        *result = (double)length;
     }
-    *result = form < 0.0 ? 0.0 : sqrt(form);
-    return STATUS_OK;
+    return status;
 }
 
 void free_norm_results(norm_result_t *results, size_t count)
@@ -111,13 +194,16 @@ static status_t compute_norm_result(const vector_t *vectors, size_t vector_count
         if (status != STATUS_OK) {
             return status;
         }
-        if (i == 0 || lengths[i] - max_length > eps) {
+        if (!isfinite(lengths[i]) || lengths[i] < 0.0) {
+            return STATUS_INVALID_ARGUMENT;
+        }
+        if (lengths[i] > max_length) {
             max_length = lengths[i];
         }
     }
     size_t count = 0;
     for (size_t i = 0; i < vector_count; i++) {
-        if (fabs(lengths[i] - max_length) <= eps) {
+        if (max_length - lengths[i] <= eps) {
             count++;
         }
     }
@@ -128,28 +214,11 @@ static status_t compute_norm_result(const vector_t *vectors, size_t vector_count
     result->max_norm = max_length;
     result->count = 0;
     for (size_t i = 0; i < vector_count; i++) {
-        if (fabs(lengths[i] - max_length) <= eps) {
+        if (max_length - lengths[i] <= eps) {
             result->vectors[result->count++] = vectors[i];
         }
     }
     return STATUS_OK;
-}
-
-static status_t compute_all(const vector_t *vectors, size_t vector_count, size_t dimension,
-                            const norm_fn_t *functions, const void *const *params, size_t norm_count,
-                            double eps, norm_result_t *results)
-{
-    double *lengths = malloc(vector_count * sizeof(double));
-    if (lengths == NULL) {
-        return STATUS_NO_MEMORY;
-    }
-    status_t status = STATUS_OK;
-    for (size_t i = 0; i < norm_count && status == STATUS_OK; i++) {
-        status = compute_norm_result(vectors, vector_count, dimension, functions[i], params[i], eps,
-                                     lengths, &results[i]);
-    }
-    free(lengths);
-    return status;
 }
 
 status_t find_longest_vectors(size_t dimension, size_t vector_count, size_t norm_count, double eps,
@@ -158,43 +227,49 @@ status_t find_longest_vectors(size_t dimension, size_t vector_count, size_t norm
     if (results == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
-    if (dimension == 0 || vector_count == 0 || norm_count == 0 || eps < 0.0) {
+    if (dimension == 0 || vector_count == 0 || norm_count == 0 || !isfinite(eps) || eps < 0.0) {
         return STATUS_INVALID_ARGUMENT;
     }
-    vector_t *vectors = malloc(vector_count * sizeof(vector_t));
-    norm_fn_t *functions = malloc(norm_count * sizeof(norm_fn_t));
-    const void **params = malloc(norm_count * sizeof(const void *));
-    norm_result_t *output = calloc(norm_count, sizeof(norm_result_t));
-    if (vectors == NULL || functions == NULL || params == NULL || output == NULL) {
+    if (vector_count > SIZE_MAX / sizeof(vector_t) || vector_count > SIZE_MAX / sizeof(double) ||
+        norm_count > SIZE_MAX / sizeof(norm_result_t)) {
+        return STATUS_NO_MEMORY;
+    }
+    vector_t *vectors = malloc(vector_count * sizeof(*vectors));
+    double *lengths = malloc(vector_count * sizeof(*lengths));
+    norm_result_t *output = calloc(norm_count, sizeof(*output));
+    if (vectors == NULL || lengths == NULL || output == NULL) {
         free(vectors);
-        free(functions);
-        free(params);
+        free(lengths);
         free(output);
         return STATUS_NO_MEMORY;
     }
-    va_list args;
+    status_t status = STATUS_OK;
+    va_list args, check;
     va_start(args, results);
     for (size_t i = 0; i < vector_count; i++) {
         vectors[i] = va_arg(args, vector_t);
+        if (vectors[i].coords == NULL) {
+            status = STATUS_NULL_ARGUMENT;
+        }
     }
-    for (size_t i = 0; i < norm_count; i++) {
-        functions[i] = va_arg(args, norm_fn_t);
-        params[i] = va_arg(args, const void *);
+    /* Preserve validation before any user callback, without copying arguments into arrays. */
+    va_copy(check, args);
+    for (size_t i = 0; i < norm_count && status == STATUS_OK; i++) {
+        if (va_arg(check, norm_fn_t) == NULL) {
+            status = STATUS_NULL_ARGUMENT;
+        }
+        (void)va_arg(check, const void *);
+    }
+    va_end(check);
+    for (size_t i = 0; i < norm_count && status == STATUS_OK; i++) {
+        norm_fn_t function = va_arg(args, norm_fn_t);
+        const void *params = va_arg(args, const void *);
+        status = compute_norm_result(vectors, vector_count, dimension, function, params, eps,
+                                     lengths, &output[i]);
     }
     va_end(args);
-    status_t status = STATUS_OK;
-    for (size_t i = 0; i < vector_count && status == STATUS_OK; i++) {
-        status = vectors[i].coords == NULL ? STATUS_NULL_ARGUMENT : STATUS_OK;
-    }
-    for (size_t i = 0; i < norm_count && status == STATUS_OK; i++) {
-        status = functions[i] == NULL ? STATUS_NULL_ARGUMENT : STATUS_OK;
-    }
-    if (status == STATUS_OK) {
-        status = compute_all(vectors, vector_count, dimension, functions, params, norm_count, eps, output);
-    }
+    free(lengths);
     free(vectors);
-    free(functions);
-    free(params);
     if (status != STATUS_OK) {
         free_norm_results(output, norm_count);
         return status;
@@ -252,16 +327,21 @@ int main(void)
     norm_result_t *results = NULL;
 
     status_t status = find_longest_vectors(3, 4, 4, 1e-9, &results, v1, v2, v3, v4,
-                                           norm_inf, NULL, norm_p, &p1, norm_p, &p2, norm_matrix, &a_params);
+                                           norm_inf, (const void *)NULL, norm_p, (const void *)&p1,
+                                           norm_p, (const void *)&p2, norm_matrix, (const void *)&a_params);
     if (status != STATUS_OK) {
         fprintf(stderr, "Error: %s\n", status_message(status));
         return 1;
     }
     print_results(names, results, 4, 3);
     free_norm_results(results, 4);
+    results = NULL;
 
     p_norm_params_t bad = {0.5, 1e-9};
-    status = find_longest_vectors(3, 1, 1, 1e-9, &results, v1, norm_p, &bad);
+    status = find_longest_vectors(3, 1, 1, 1e-9, &results, v1, norm_p, (const void *)&bad);
+    if (status == STATUS_OK) {
+        free_norm_results(results, 1);
+    }
     printf("p=0.5: %s\n", status_message(status));
     return 0;
 }

@@ -1,18 +1,52 @@
 #include <ctype.h>
+#include <limits.h>
+#include <stddef.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
-#define SPEC_SIZE 48
 #define MAX_ROMAN_LENGTH 32
-#define MAX_ZECKENDORF_DIGITS 46
+
+/* C99 has no names for these corresponding integer types. Select the
+ * usual ABI typedefs by their limits (int on ILP32, long on LP64). */
+#if SIZE_MAX == UINT_MAX
+typedef int signed_size_t;
+#elif SIZE_MAX == ULONG_MAX
+typedef long signed_size_t;
+#elif SIZE_MAX == ULLONG_MAX
+typedef long long signed_size_t;
+#elif SIZE_MAX == USHRT_MAX
+typedef short signed_size_t;
+#elif SIZE_MAX == UCHAR_MAX
+typedef signed char signed_size_t;
+#else
+#error Unsupported size_t type
+#endif
+
+#if PTRDIFF_MAX == INT_MAX
+typedef unsigned int unsigned_ptrdiff_t;
+#elif PTRDIFF_MAX == LONG_MAX
+typedef unsigned long unsigned_ptrdiff_t;
+#elif PTRDIFF_MAX == LLONG_MAX
+typedef unsigned long long unsigned_ptrdiff_t;
+#elif PTRDIFF_MAX == SHRT_MAX
+typedef unsigned short unsigned_ptrdiff_t;
+#elif PTRDIFF_MAX == SCHAR_MAX
+typedef unsigned char unsigned_ptrdiff_t;
+#else
+#error Unsupported ptrdiff_t type
+#endif
 
 typedef enum {
     STATUS_OK,
+    STATUS_NULL_ARGUMENT,
     STATUS_INPUT_END,
     STATUS_MATCH_FAILURE,
-    STATUS_INVALID_FORMAT
+    STATUS_INVALID_FORMAT,
+    STATUS_NO_MEMORY
 } status_t;
 
 typedef enum {
@@ -22,6 +56,18 @@ typedef enum {
     FLAG_CV_LOWER,
     FLAG_CV_UPPER
 } flag_t;
+
+typedef enum {
+    LEN_NONE,
+    LEN_HH,
+    LEN_H,
+    LEN_L,
+    LEN_LL,
+    LEN_J,
+    LEN_Z,
+    LEN_T,
+    LEN_BIG_L
+} length_t;
 
 typedef struct {
     FILE *stream;
@@ -45,10 +91,11 @@ static int source_peek(source_t *source)
 static void source_advance(source_t *source)
 {
     if (source->stream != NULL) {
-        fgetc(source->stream);
-    } else if (source->text[source->position] != '\0') {
-        source->position++;
+        if (fgetc(source->stream) == EOF) {
+            return;
+        }
     }
+    source->position++;
 }
 
 static void skip_spaces(source_t *source)
@@ -112,13 +159,12 @@ static status_t scan_roman(source_t *source, int *value)
 
 static status_t scan_zeckendorf(source_t *source, unsigned int *value)
 {
-    const unsigned long long max_value = ~0u;
-    unsigned long long current = 1;
-    unsigned long long next = 2;
-    unsigned long long total = 0;
+    unsigned int previous = 1;
+    unsigned int current = 1;
+    unsigned int total = 0;
     int previous_one = 0;
     skip_spaces(source);
-    for (size_t index = 0; index < MAX_ZECKENDORF_DIGITS; index++) {
+    for (size_t index = 0; ; index++) {
         int c = source_peek(source);
         if (c == EOF) {
             return index == 0 ? STATUS_INPUT_END : STATUS_MATCH_FAILURE;
@@ -126,23 +172,34 @@ static status_t scan_zeckendorf(source_t *source, unsigned int *value)
         if (c != '0' && c != '1') {
             return STATUS_MATCH_FAILURE;
         }
-        source_advance(source);
         if (c == '1' && previous_one) {
-            if (total > max_value) {
-                return STATUS_MATCH_FAILURE;
-            }
-            *value = (unsigned int)total;
+            source_advance(source);
+            *value = total;
             return STATUS_OK;
         }
+        if (current == 0 || (c == '1' && current > UINT_MAX - total)) {
+            return STATUS_MATCH_FAILURE;
+        }
+        source_advance(source);
         if (c == '1') {
+            /* 01 is the zero code only at the end of a run of bits. */
+            if (index == 1 && total == 0) {
+                int next = source_peek(source);
+                if (next != '0' && next != '1') {
+                    if (source->stream != NULL && ferror(source->stream)) {
+                        return STATUS_INPUT_END;
+                    }
+                    *value = 0;
+                    return STATUS_OK;
+                }
+            }
             total += current;
         }
         previous_one = c == '1';
-        unsigned long long following = current + next;
-        current = next;
-        next = following;
+        unsigned int following = previous <= UINT_MAX - current ? previous + current : 0;
+        previous = current;
+        current = following;
     }
-    return STATUS_MATCH_FAILURE;
 }
 
 static int digit_value(int c, int uppercase)
@@ -163,7 +220,8 @@ static status_t scan_in_base(source_t *source, int base, int uppercase, int *val
 {
     unsigned int result = 0;
     int negative = 0;
-    size_t digits = 0;
+    int has_digit = 0;
+    int overflow = 0;
     if (base < 2 || base > 36) {
         base = 10;
     }
@@ -177,16 +235,24 @@ static status_t scan_in_base(source_t *source, int base, int uppercase, int *val
         source_advance(source);
         c = source_peek(source);
     }
-    while (c != EOF && digit_value(c, uppercase) >= 0 && digit_value(c, uppercase) < base) {
-        result = result * (unsigned int)base + (unsigned int)digit_value(c, uppercase);
-        digits++;
+    const unsigned int magnitude_min = 0u - (unsigned int)INT_MIN;
+    unsigned int limit = negative ? magnitude_min : (unsigned int)INT_MAX;
+    int digit;
+    while ((digit = digit_value(c, uppercase)) >= 0 && digit < base) {
+        if (result > (limit - (unsigned int)digit) / (unsigned int)base) {
+            overflow = 1;
+        }
+        if (!overflow) {
+            result = result * (unsigned int)base + (unsigned int)digit;
+        }
+        has_digit = 1;
         source_advance(source);
         c = source_peek(source);
     }
-    if (digits == 0) {
+    if (!has_digit || overflow) {
         return STATUS_MATCH_FAILURE;
     }
-    *value = negative ? (int)(0u - result) : (int)result;
+    *value = negative ? (result == magnitude_min ? INT_MIN : -(int)result) : (int)result;
     return STATUS_OK;
 }
 
@@ -207,84 +273,178 @@ static flag_t detect_flag(const char *p)
     return FLAG_NONE;
 }
 
-static int spec_push_char(char *spec, size_t *length, char c)
-{
-    if (*length + 2 > SPEC_SIZE - 3) {
-        return 0;
-    }
-    spec[(*length)++] = c;
-    return 1;
-}
-
-static status_t build_spec(const char **cursor, char *spec, int *takes_argument)
+static length_t parse_length(const char **cursor)
 {
     const char *p = *cursor;
-    size_t length = 0;
-    int ok = spec_push_char(spec, &length, '%');
-    *takes_argument = 1;
-    if (*p == '*') {
-        *takes_argument = 0;
-        ok = ok && spec_push_char(spec, &length, *p++);
+    length_t length;
+    switch (*p) {
+    case 'h': length = p[1] == 'h' ? LEN_HH : LEN_H; break;
+    case 'l': length = p[1] == 'l' ? LEN_LL : LEN_L; break;
+    case 'j': length = LEN_J; break;
+    case 'z': length = LEN_Z; break;
+    case 't': length = LEN_T; break;
+    case 'L': length = LEN_BIG_L; break;
+    default: return LEN_NONE;
     }
-    while (ok && *p >= '0' && *p <= '9') {
-        ok = spec_push_char(spec, &length, *p++);
+    *cursor += (length == LEN_HH || length == LEN_LL) ? 2 : 1;
+    return length;
+}
+
+static status_t store_count(size_t count, length_t length, va_list *args)
+{
+#define STORE(type) do { \
+    type *target = va_arg(*args, type *); \
+    if (target == NULL) { \
+        return STATUS_NULL_ARGUMENT; \
+    } \
+    *target = (type)count; \
+    return STATUS_OK; \
+} while (0)
+
+    switch (length) {
+    case LEN_NONE: STORE(int);
+    case LEN_HH: STORE(signed char);
+    case LEN_H: STORE(short);
+    case LEN_L: STORE(long);
+    case LEN_LL: STORE(long long);
+    case LEN_J: STORE(intmax_t);
+    case LEN_Z: STORE(signed_size_t);
+    case LEN_T: STORE(ptrdiff_t);
+    default: return STATUS_INVALID_FORMAT;
     }
-    while (ok && *p != '\0' && strchr("hlLjzt", *p) != NULL) {
-        ok = spec_push_char(spec, &length, *p++);
+#undef STORE
+}
+
+static int scan_item(source_t *source, const char *spec, ...)
+{
+    va_list args;
+    va_start(args, spec);
+    int result = source->stream != NULL ? vfscanf(source->stream, spec, args)
+                                       : vsscanf(source->text + source->position, spec, args);
+    va_end(args);
+    return result;
+}
+
+static int valid_conversion(char conversion, length_t length)
+{
+    switch (conversion) {
+    case 'd': case 'i': case 'u': case 'o': case 'x': case 'X':
+        return length != LEN_BIG_L;
+    case 'c': case 's': case '[':
+        return length == LEN_NONE || length == LEN_L;
+    case 'p':
+        return length == LEN_NONE;
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+        return length == LEN_NONE || length == LEN_L || length == LEN_BIG_L;
+    default:
+        return 0;
     }
-    if (!ok || *p == '\0' || *p == 'n') {
-        return STATUS_INVALID_FORMAT;
-    }
-    if (*p == '[') {
-        ok = spec_push_char(spec, &length, *p++);
-        if (ok && *p == '^') {
-            ok = spec_push_char(spec, &length, *p++);
+}
+
+static int scan_target(source_t *source, const char *spec, char conversion,
+                       length_t length, intmax_t *consumed, va_list *args)
+{
+#define SCAN(type) scan_item(source, spec, va_arg(*args, type *), consumed)
+    switch (conversion) {
+    case 'd': case 'i':
+        switch (length) {
+        case LEN_HH: return SCAN(signed char);
+        case LEN_H: return SCAN(short);
+        case LEN_L: return SCAN(long);
+        case LEN_LL: return SCAN(long long);
+        case LEN_J: return SCAN(intmax_t);
+        case LEN_Z: return SCAN(signed_size_t);
+        case LEN_T: return SCAN(ptrdiff_t);
+        default: return SCAN(int);
         }
-        if (ok && *p == ']') {
-            ok = spec_push_char(spec, &length, *p++);
+    case 'u': case 'o': case 'x': case 'X':
+        switch (length) {
+        case LEN_HH: return SCAN(unsigned char);
+        case LEN_H: return SCAN(unsigned short);
+        case LEN_L: return SCAN(unsigned long);
+        case LEN_LL: return SCAN(unsigned long long);
+        case LEN_J: return SCAN(uintmax_t);
+        case LEN_Z: return SCAN(size_t);
+        case LEN_T: return SCAN(unsigned_ptrdiff_t);
+        default: return SCAN(unsigned int);
         }
-        while (ok && *p != '\0' && *p != ']') {
-            ok = spec_push_char(spec, &length, *p++);
+    case 'c': case 's': case '[':
+        return length == LEN_L ? SCAN(wchar_t) : SCAN(char);
+    case 'p':
+        return SCAN(void *);
+    default: /* Floating-point conversion, checked by valid_conversion. */
+        if (length == LEN_BIG_L) {
+            return SCAN(long double);
         }
-        if (!ok || *p != ']') {
-            return STATUS_INVALID_FORMAT;
-        }
-    } else if (*p == '%') {
-        *takes_argument = 0;
+        return length == LEN_L ? SCAN(double) : SCAN(float);
     }
-    ok = spec_push_char(spec, &length, *p++);
-    spec[length++] = '%';
-    spec[length++] = 'n';
-    spec[length] = '\0';
-    *cursor = p;
-    return ok ? STATUS_OK : STATUS_INVALID_FORMAT;
+#undef SCAN
 }
 
 static status_t scan_standard(source_t *source, const char **cursor, va_list *args, int *assigned)
 {
-    char spec[SPEC_SIZE];
-    int takes_argument = 1;
-    status_t status = build_spec(cursor, spec, &takes_argument);
-    if (status != STATUS_OK) {
-        return status;
+    const char *start = *cursor - 1;
+    const char *p = *cursor;
+    int suppressed = *p == '*';
+    p += suppressed;
+    while (*p >= '0' && *p <= '9') {
+        p++;
     }
-    void *target = takes_argument ? va_arg(*args, void *) : NULL;
-    int consumed = -1;
-    int result = 0;
-    if (source->stream != NULL) {
-        result = takes_argument ? fscanf(source->stream, spec, target, &consumed)
-                                : fscanf(source->stream, spec, &consumed);
-    } else {
-        const char *rest = source->text + source->position;
-        result = takes_argument ? sscanf(rest, spec, target, &consumed) : sscanf(rest, spec, &consumed);
+    int has_options = p != *cursor;
+    length_t length = parse_length(&p);
+    char conversion = *p;
+    if (conversion == '\0') {
+        return STATUS_INVALID_FORMAT;
+    }
+    p++;
+    if (conversion == 'n') {
+        *cursor = p;
+        return has_options ? STATUS_INVALID_FORMAT : store_count(source->position, length, args);
+    }
+    if (conversion == '%') {
+        if (length != LEN_NONE || has_options) {
+            return STATUS_INVALID_FORMAT;
+        }
+        suppressed = 1;
+    } else if (!valid_conversion(conversion, length)) {
+        return STATUS_INVALID_FORMAT;
+    }
+    if (conversion == '[') {
+        if (*p == '^') {
+            p++;
+        }
+        if (*p == ']') {
+            p++;
+        }
+        p = strchr(p, ']');
+        if (p == NULL) {
+            return STATUS_INVALID_FORMAT;
+        }
+        p++;
+    }
+    *cursor = p;
+
+    /* Append an internal count conversion after the original directive. */
+    size_t spec_length = (size_t)(p - start);
+    char local_spec[64];
+    size_t bytes = spec_length + sizeof("%jn");
+    char *spec = bytes <= sizeof(local_spec) ? local_spec : malloc(bytes);
+    if (spec == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    memcpy(spec, start, spec_length);
+    memcpy(spec + spec_length, "%jn", sizeof("%jn"));
+    intmax_t consumed = -1;
+    int result = suppressed ? scan_item(source, spec, &consumed)
+                            : scan_target(source, spec, conversion, length, &consumed, args);
+    if (spec != local_spec) {
+        free(spec);
     }
     if (consumed < 0) {
         return result == EOF ? STATUS_INPUT_END : STATUS_MATCH_FAILURE;
     }
-    if (source->stream == NULL) {
-        source->position += (size_t)consumed;
-    }
-    if (takes_argument) {
+    source->position += (size_t)consumed;
+    if (!suppressed) {
         (*assigned)++;
     }
     return STATUS_OK;
@@ -295,6 +455,9 @@ static status_t scan_custom(source_t *source, flag_t flag, va_list *args)
     status_t status = STATUS_OK;
     if (flag == FLAG_RO) {
         int *target = va_arg(*args, int *);
+        if (target == NULL) {
+            return STATUS_NULL_ARGUMENT;
+        }
         int value = 0;
         status = scan_roman(source, &value);
         if (status == STATUS_OK) {
@@ -302,6 +465,9 @@ static status_t scan_custom(source_t *source, flag_t flag, va_list *args)
         }
     } else if (flag == FLAG_ZR) {
         unsigned int *target = va_arg(*args, unsigned int *);
+        if (target == NULL) {
+            return STATUS_NULL_ARGUMENT;
+        }
         unsigned int value = 0;
         status = scan_zeckendorf(source, &value);
         if (status == STATUS_OK) {
@@ -310,6 +476,9 @@ static status_t scan_custom(source_t *source, flag_t flag, va_list *args)
     } else {
         int *target = va_arg(*args, int *);
         int base = va_arg(*args, int);
+        if (target == NULL) {
+            return STATUS_NULL_ARGUMENT;
+        }
         int value = 0;
         status = scan_in_base(source, base, flag == FLAG_CV_UPPER, &value);
         if (status == STATUS_OK) {
@@ -361,7 +530,7 @@ static status_t scan_format(source_t *source, const char *format, va_list *args,
 
 static int result_code(status_t status, int assigned)
 {
-    if (status == STATUS_INVALID_FORMAT) {
+    if (status == STATUS_INVALID_FORMAT || status == STATUS_NO_MEMORY || status == STATUS_NULL_ARGUMENT) {
         return EOF;
     }
     if (status == STATUS_INPUT_END && assigned == 0) {
@@ -432,8 +601,11 @@ int main(void)
         fprintf(stderr, "Error: cannot create temporary file\n");
         return 1;
     }
-    fputs("MMXXVI 1011 zz 3.5 end\n", file);
-    rewind(file);
+    if (fputs("MMXXVI 1011 zz 3.5 end\n", file) == EOF || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        fprintf(stderr, "Error: cannot prepare temporary file\n");
+        return 1;
+    }
     unsigned int fib = 0;
     int base36 = 0;
     double real = 0.0;
@@ -442,6 +614,10 @@ int main(void)
     count = overfscanf(file, "%Ro %Zr %Cv %lf %15s", &roman, &fib, &base36, 36, &real, tail);
     printf("file assigned: %d roman=%d zeckendorf=%u base36=%d real=%.1f tail=%s\n",
            count, roman, fib, base36, real, tail);
-    fclose(file);
+    int read_error = ferror(file);
+    if (fclose(file) == EOF || read_error) {
+        fprintf(stderr, "Error: temporary file I/O failed\n");
+        return 1;
+    }
     return 0;
 }

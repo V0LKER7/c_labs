@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -96,44 +97,44 @@ status_t sort_by_char_class(const char *str, char **result)
     return STATUS_OK;
 }
 
-status_t concat_random_order(const char *const *strings, size_t count, unsigned int seed, char **result)
+status_t concat_random_order(const char **strings, size_t count, unsigned int seed, char **result)
 {
     if (strings == NULL || result == NULL) {
         return STATUS_NULL_ARGUMENT;
+    }
+    if (count > SIZE_MAX / sizeof *strings) {
+        return STATUS_NO_MEMORY;
     }
     size_t total_length = 0;
     for (size_t i = 0; i < count; i++) {
         if (strings[i] == NULL) {
             return STATUS_NULL_ARGUMENT;
         }
-        total_length += str_len(strings[i]);
+        size_t length = str_len(strings[i]);
+        if (length > SIZE_MAX - 1 - total_length) {
+            return STATUS_NO_MEMORY;
+        }
+        total_length += length;
     }
-    size_t *order = malloc((count == 0 ? 1 : count) * sizeof(size_t));
     char *output = malloc(total_length + 1);
-    if (order == NULL || output == NULL) {
-        free(order);
-        free(output);
+    if (output == NULL) {
         return STATUS_NO_MEMORY;
-    }
-    for (size_t i = 0; i < count; i++) {
-        order[i] = i;
     }
     srand(seed);
     for (size_t i = count; i > 1; i--) {
         size_t j = (size_t)rand() % i;
-        size_t tmp = order[i - 1];
-        order[i - 1] = order[j];
-        order[j] = tmp;
+        const char *tmp = strings[i - 1];
+        strings[i - 1] = strings[j];
+        strings[j] = tmp;
     }
     size_t position = 0;
     for (size_t i = 0; i < count; i++) {
-        const char *part = strings[order[i]];
+        const char *part = strings[i];
         for (size_t k = 0; part[k] != '\0'; k++) {
             output[position++] = part[k];
         }
     }
     output[position] = '\0';
-    free(order);
     *result = output;
     return STATUS_OK;
 }
@@ -172,8 +173,11 @@ static status_t run_concat(int argc, char *argv[], char **text)
     if (status != STATUS_OK) {
         return status;
     }
+    if ((uintmax_t)(argc - 3) > SIZE_MAX / sizeof(const char *)) {
+        return STATUS_NO_MEMORY;
+    }
     size_t count = (size_t)(argc - 3);
-    const char **strings = malloc(count * sizeof(const char *));
+    const char **strings = malloc(count * sizeof *strings);
     if (strings == NULL) {
         return STATUS_NO_MEMORY;
     }

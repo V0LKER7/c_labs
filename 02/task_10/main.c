@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -8,7 +9,10 @@ typedef enum {
     STATUS_NULL_ARGUMENT,
     STATUS_NO_MEMORY,
     STATUS_INVALID_EPSILON,
-    STATUS_INVALID_DEGREE
+    STATUS_INVALID_DEGREE,
+    STATUS_INVALID_CENTER,
+    STATUS_INVALID_COEFFICIENT,
+    STATUS_NONFINITE_RESULT
 } status_t;
 
 status_t shift_polynomial(double eps, double a, double **result, int degree, ...)
@@ -16,36 +20,50 @@ status_t shift_polynomial(double eps, double a, double **result, int degree, ...
     if (result == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
-    if (eps < 0.0) {
+    if (!isfinite(eps) || eps < 0.0) {
         return STATUS_INVALID_EPSILON;
     }
     if (degree < 0) {
         return STATUS_INVALID_DEGREE;
     }
+    if (!isfinite(a)) {
+        return STATUS_INVALID_CENTER;
+    }
+    if ((uintmax_t)degree >= SIZE_MAX / sizeof(double)) {
+        return STATUS_NO_MEMORY;
+    }
     size_t size = (size_t)degree + 1;
-    double *coefficients = malloc(size * sizeof(double));
+    double *coefficients = malloc(size * sizeof(*coefficients));
     if (coefficients == NULL) {
         return STATUS_NO_MEMORY;
     }
+    size_t i = 0;
     va_list args;
     va_start(args, degree);
-    for (size_t i = 0; i < size; i++) {
+    for (; i < size; i++) {
         coefficients[i] = va_arg(args, double);
+        if (!isfinite(coefficients[i])) {
+            break;
+        }
     }
     va_end(args);
-    double *shifted = malloc(size * sizeof(double));
-    if (shifted == NULL) {
+    if (i != size) {
         free(coefficients);
-        return STATUS_NO_MEMORY;
+        return STATUS_INVALID_COEFFICIENT;
     }
-    for (size_t i = 0; i < size; i++) {
+    for (i = 0; i < size; i++) {
         for (size_t j = size - 1; j > i; j--) {
             coefficients[j - 1] += a * coefficients[j];
         }
-        shifted[i] = fabs(coefficients[i]) < eps ? 0.0 : coefficients[i];
+        if (!isfinite(coefficients[i])) {
+            free(coefficients);
+            return STATUS_NONFINITE_RESULT;
+        }
+        if (fabs(coefficients[i]) < eps) {
+            coefficients[i] = 0.0;
+        }
     }
-    free(coefficients);
-    *result = shifted;
+    *result = coefficients;
     return STATUS_OK;
 }
 
@@ -57,9 +75,15 @@ static const char *status_message(status_t status)
     case STATUS_NO_MEMORY:
         return "out of memory";
     case STATUS_INVALID_EPSILON:
-        return "epsilon must not be negative";
+        return "epsilon must be finite and nonnegative";
     case STATUS_INVALID_DEGREE:
         return "degree must not be negative";
+    case STATUS_INVALID_CENTER:
+        return "shift center must be finite";
+    case STATUS_INVALID_COEFFICIENT:
+        return "coefficients must be finite";
+    case STATUS_NONFINITE_RESULT:
+        return "shift produced a non-finite coefficient";
     default:
         return "unknown error";
     }
@@ -106,10 +130,13 @@ int main(void)
     result = NULL;
 
     status = shift_polynomial(1e-9, 1.0, &result, 0, 5.0);
-    if (status == STATUS_OK) {
-        print_coefficients("constant 5 at a=1", result, 0);
-        free(result);
+    if (status != STATUS_OK) {
+        fprintf(stderr, "Error: %s\n", status_message(status));
+        return 1;
     }
+    print_coefficients("constant 5 at a=1", result, 0);
+    free(result);
+    result = NULL;
     status = shift_polynomial(1e-9, 1.0, &result, -1);
     printf("negative degree: %s\n", status_message(status));
     return 0;

@@ -1,5 +1,19 @@
 # 05. Студенты
 
+## Быстрый запуск на macOS
+
+Из каталога задания:
+
+```bash
+./run.sh
+```
+
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+
+Читает `examples/students.txt` и выполняет `examples/student-commands.txt`; трассировка сохраняется в `.build/student-trace.txt` и печатается в терминале. `./run.sh --interactive` открывает меню с этими же студентами. Свой файл: `./run.sh my-students.txt my-trace.txt`.
+
+Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
+
 ```sh
 cc -std=c99 -Wall -Wextra -pedantic -Werror main.c -o task
 ./task students.txt trace.txt

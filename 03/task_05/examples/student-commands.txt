@@ -1,0 +1,5 @@
+find group "MAI 01"
+sort surname
+trace id 1
+trace above
+quit

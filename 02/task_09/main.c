@@ -1,10 +1,13 @@
+#include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-#define MAX_DENOMINATOR 1000000000000ULL
-#define MAX_ITERATIONS 64
+#define DECIMAL_BUFFER (DECIMAL_DIG + MB_LEN_MAX + sizeof(long) * CHAR_BIT + 4)
 
 typedef enum {
     STATUS_OK,
@@ -16,60 +19,100 @@ typedef enum {
     STATUS_PRECISION_LOST
 } status_t;
 
-static unsigned long long gcd(unsigned long long a, unsigned long long b)
+/* Move by one decimal at this precision, renormalizing at a power of ten. */
+static long adjacent_decimal(char *digits, int count, long power, int direction)
 {
-    while (b != 0) {
-        unsigned long long rest = a % b;
-        a = b;
-        b = rest;
+    const char limit = direction > 0 ? '9' : '0';
+    const char wrapped = direction > 0 ? '0' : '9';
+    int i = count - 1;
+    for (; i >= 0 && digits[i] == limit; i--) {
+        digits[i] = wrapped;
     }
-    return a;
+    if (i >= 0) {
+        digits[i] = (char)(digits[i] + direction);
+        if (digits[0] != '0') {
+            return power;
+        }
+    }
+    if (direction > 0) {
+        digits[0] = '1';
+        return power + 1;
+    }
+    digits[0] = '9';
+    return power - 1;
 }
 
-static status_t find_denominator(double value, double eps, unsigned long long *denominator)
+/* Find the fewest significant digits that convert back to value.
+   Check the rounded candidate first, then its neighbors: the rounding
+   interval can be asymmetric at a floating-point radix boundary. */
+static status_t shortest_decimal(double value, char *digits, long *power)
 {
-    unsigned long long prev_num = 0;
-    unsigned long long prev_den = 1;
-    unsigned long long curr_num = 1;
-    unsigned long long curr_den = 0;
-    double rest = value;
-    for (int i = 0; i < MAX_ITERATIONS; i++) {
-        double whole = floor(rest);
-        if (whole > (double)MAX_DENOMINATOR) {
+    char text[DECIMAL_BUFFER];
+    for (int count = 1; count <= DECIMAL_DIG; count++) {
+        int length = snprintf(text, sizeof(text), "%.*e", count - 1, value);
+        if (length < 0 || (size_t)length >= sizeof(text)) {
             return STATUS_PRECISION_LOST;
         }
-        unsigned long long part = (unsigned long long)whole;
-        if (curr_den != 0 && part > (MAX_DENOMINATOR - prev_den) / curr_den) {
+        const char *exponent = strrchr(text, 'e');
+        if (exponent == NULL) {
             return STATUS_PRECISION_LOST;
         }
-        unsigned long long next_num = part * curr_num + prev_num;
-        unsigned long long next_den = part * curr_den + prev_den;
-        prev_num = curr_num;
-        prev_den = curr_den;
-        curr_num = next_num;
-        curr_den = next_den;
-        if (fabs(value - (double)curr_num / (double)curr_den) <= eps) {
-            *denominator = curr_den;
+        long rounded_power = strtol(exponent + 1, NULL, 10) - (count - 1);
+        char rounded[DECIMAL_DIG + 1];
+        rounded[0] = text[0];
+        /* The fractional digits end immediately before 'e' in any locale. */
+        memcpy(rounded + 1, exponent - (count - 1), (size_t)(count - 1));
+        rounded[count] = '\0';
+        if (strtod(text, NULL) == value) {
+            memcpy(digits, rounded, (size_t)count + 1);
+            *power = rounded_power;
             return STATUS_OK;
         }
-        double fraction = rest - whole;
-        if (fraction <= 0.0) {
-            *denominator = curr_den;
-            return STATUS_OK;
+        for (int direction = -1; direction <= 1; direction += 2) {
+            memcpy(digits, rounded, (size_t)count + 1);
+            long candidate_power = adjacent_decimal(digits, count, rounded_power, direction);
+            length = snprintf(text, sizeof(text), "%se%ld", digits, candidate_power);
+            if (length < 0 || (size_t)length >= sizeof(text)) {
+                return STATUS_PRECISION_LOST;
+            }
+            if (strtod(text, NULL) == value) {
+                *power = candidate_power;
+                return STATUS_OK;
+            }
         }
-        rest = 1.0 / fraction;
     }
     return STATUS_PRECISION_LOST;
 }
 
-static int has_finite_representation(unsigned long long denominator, int base)
+/* Remove one factor by long division, keeping the significand in decimal. */
+static int divide_exactly(char *digits, size_t count, int factor)
 {
-    unsigned long long divisor = gcd(denominator, (unsigned long long)base);
-    while (divisor > 1) {
-        denominator /= divisor;
-        divisor = gcd(denominator, (unsigned long long)base);
+    if ((digits[count - 1] - '0') % factor != 0) {
+        return 0;
     }
-    return denominator == 1;
+    int carry = 0;
+    for (size_t i = 0; i < count; i++) {
+        int value = carry * 10 + (digits[i] - '0');
+        digits[i] = (char)('0' + value / factor);
+        carry = value % factor;
+    }
+    return 1;
+}
+
+static int has_finite_representation(char *digits, long power, int base)
+{
+    /* For digits * 10^power, only the factors 2 and 5 can occur below. */
+    size_t count = strlen(digits);
+    for (int factor = 2; factor <= 5; factor += 3) {
+        if (base % factor != 0) {
+            for (long i = power; i < 0; i++) {
+                if (!divide_exactly(digits, count, factor)) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
 }
 
 status_t check_finite_representation(double eps, int base, size_t count, int **answers, ...)
@@ -83,7 +126,10 @@ status_t check_finite_representation(double eps, int base, size_t count, int **a
     if (!(eps > 0.0 && eps < 1.0)) {
         return STATUS_INVALID_EPSILON;
     }
-    int *output = malloc((count == 0 ? 1 : count) * sizeof(int));
+    if (count > SIZE_MAX / sizeof(int)) {
+        return STATUS_NO_MEMORY;
+    }
+    int *output = malloc((count == 0 ? 1 : count) * sizeof(*output));
     if (output == NULL) {
         return STATUS_NO_MEMORY;
     }
@@ -92,14 +138,15 @@ status_t check_finite_representation(double eps, int base, size_t count, int **a
     va_start(args, answers);
     for (size_t i = 0; i < count && status == STATUS_OK; i++) {
         double value = va_arg(args, double);
-        unsigned long long denominator = 0;
-        if (!(value > eps && value < 1.0 - eps)) {
+        if (!(value > 0.0 && value < 1.0)) {
             status = STATUS_INVALID_NUMBER;
         } else {
-            status = find_denominator(value, eps, &denominator);
-        }
-        if (status == STATUS_OK) {
-            output[i] = has_finite_representation(denominator, base);
+            char digits[DECIMAL_DIG + 1];
+            long power;
+            status = shortest_decimal(value, digits, &power);
+            if (status == STATUS_OK) {
+                output[i] = has_finite_representation(digits, power, base);
+            }
         }
     }
     va_end(args);
@@ -125,7 +172,7 @@ static const char *status_message(status_t status)
     case STATUS_INVALID_NUMBER:
         return "number must be in (0; 1)";
     case STATUS_PRECISION_LOST:
-        return "cannot find fraction with given epsilon";
+        return "cannot recover a round-trip decimal";
     default:
         return "unknown error";
     }

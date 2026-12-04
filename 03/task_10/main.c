@@ -52,9 +52,19 @@ static const char *skip_space(const char *p)
     return p;
 }
 
-static int label_byte(unsigned char c)
+static Status parse_label(const char **cursor, const char **label, size_t *length)
 {
-    return !isspace(c) && !iscntrl(c) && c != '(' && c != ')' && c != ',';
+    const char *start = skip_space(*cursor);
+    const char *p = start;
+    while (*p && !isspace((unsigned char)*p) && !iscntrl((unsigned char)*p) &&
+           *p != '(' && *p != ')' && *p != ',')
+        ++p;
+    if (p == start)
+        return INVALID;
+    *label = start;
+    *length = (size_t)(p - start);
+    *cursor = skip_space(p);
+    return OK;
 }
 
 /* Labels borrow the line buffer. The caller owns even a partial tree. */
@@ -66,19 +76,18 @@ static Status parse_tree(const char *line, Node **root)
 
     *root = NULL;
     for (;;) {
-        const char *start = skip_space(p);
-        p = start;
-        while (*p && label_byte((unsigned char)*p))
-            ++p;
-        if (p == start)
-            return INVALID;
+        const char *label;
+        size_t length;
+        Status status = parse_label(&p, &label, &length);
+        if (status != OK)
+            return status;
         Node *node = malloc(sizeof *node);
         if (!node)
             return NO_MEMORY;
-        *node = (Node){start, (size_t)(p - start), parent, NULL, NULL};
+        *node = (Node){label, length, parent, NULL, NULL};
         *slot = node;
 
-        p = skip_space(p);
+
         if (*p == '(') {
             parent = node;
             slot = &node->child;

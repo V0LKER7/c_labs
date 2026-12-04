@@ -354,8 +354,7 @@ static Status operation(const char **p, Op *out)
     return SYNTAX;
 }
 
-static Status calculate(Op op, const Term *a, const Term *b, Coeff point,
-                        Term **result, Coeff *value)
+static Status calculate_binary(Op op, const Term *a, const Term *b, Term **result)
 {
     switch (op) {
     case ADD: return combine(a, b, 0, result);
@@ -363,59 +362,87 @@ static Status calculate(Op op, const Term *a, const Term *b, Coeff point,
     case MULT: return multiply(a, b, result);
     case DIV: return divide(a, b, 0, result);
     case MOD: return divide(a, b, 1, result);
-    case EVAL: return evaluate(a, point, value);
-    case DIFF: return differentiate(a, result);
     case CMPS: return compose(a, b, result);
+    default: return SYNTAX;
     }
-    return SYNTAX;
 }
 
-static Status execute(const char *p, Term **acc, int *is_eval, Coeff *value)
+static Status end_arguments(const char **p)
 {
-    Op op;
-    Status s = operation(&p, &op);
-    if (s != OK)
-        return s;
-    Term *first = NULL, *second = NULL, *result = NULL;
-    const Term *a = *acc, *b = NULL;
-    Coeff point = 0;
-    int closed = op == DIFF && take(&p, ')');
-    if (!closed && (op != EVAL || strchr(p, ','))) {
-        s = polynomial(&p, &first);
-        if (s == OK && op != DIFF && take(&p, ',')) {
-            a = first;
-            if (op != EVAL)
-                s = polynomial(&p, &second);
-            b = second;
-        } else if (op == DIFF) {
-            a = first;
-        } else {
-            b = first;
-        }
+    if (!take(p, ')')) return SYNTAX;
+    spaces(p);
+    return **p ? SYNTAX : OK;
+}
+
+static Status eval_arguments(const char *p, const Term *acc, Coeff *value)
+{
+    Term *poly = NULL;
+    const Term *operand = acc;
+    Coeff point;
+    Status s = OK;
+    /* A polynomial contains no parentheses or commas. */
+    const char *separator = strpbrk(p, ",)");
+    if (separator && *separator == ',') {
+        s = polynomial(&p, &poly);
+        if (s == OK && !take(&p, ',')) s = SYNTAX;
+        operand = poly;
     }
-    if (s == OK && op == EVAL) {
+    if (s == OK) {
         int neg = take(&p, '-');
         if (!neg)
             take(&p, '+');
         spaces(&p);
         s = coefficient(&p, neg, &point);
     }
-    if (s == OK && !closed && !take(&p, ')'))
-        s = SYNTAX;
+    if (s == OK) s = end_arguments(&p);
+    if (s == OK) s = evaluate(operand, point, value);
+    clear(&poly);
+    return s;
+}
+
+static Status diff_arguments(const char *p, const Term *acc, Term **result)
+{
+    Term *poly = NULL;
     spaces(&p);
-    if (s == OK && *p)
-        s = SYNTAX;
+    int implicit = *p == ')';
+    Status s = implicit ? OK : polynomial(&p, &poly);
+    if (s == OK) s = end_arguments(&p);
+    if (s == OK) s = differentiate(implicit ? acc : poly, result);
+    clear(&poly);
+    return s;
+}
+
+static Status binary_arguments(const char *p, Op op, const Term *acc, Term **result)
+{
+    Term *first = NULL, *second = NULL;
+    Status s = polynomial(&p, &first);
+    int explicit = s == OK && take(&p, ',');
+    if (explicit) s = polynomial(&p, &second);
+    if (s == OK) s = end_arguments(&p);
     if (s == OK)
-        s = calculate(op, a, b, point, &result, value);
-    *is_eval = op == EVAL;
-    if (s == OK && !*is_eval) {
-        clear(acc);
-        *acc = result;
-        result = NULL;
-    }
-    clear(&result);
+        s = calculate_binary(op, explicit ? first : acc, explicit ? second : first, result);
     clear(&second);
     clear(&first);
+    return s;
+}
+
+static Status execute(const char *p, Term **acc, int *is_eval, Coeff *value)
+{
+    Op op;
+    Status s = operation(&p, &op);
+    if (s != OK) return s;
+    *is_eval = op == EVAL;
+    if (*is_eval) return eval_arguments(p, *acc, value);
+
+    Term *result = NULL;
+    s = op == DIFF ? diff_arguments(p, *acc, &result)
+                   : binary_arguments(p, op, *acc, &result);
+    if (s == OK) {
+        clear(acc);
+        *acc = result;
+    } else {
+        clear(&result);
+    }
     return s;
 }
 

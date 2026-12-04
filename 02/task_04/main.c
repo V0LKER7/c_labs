@@ -1,17 +1,17 @@
 #include <ctype.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define ULL_MAX (~0ULL)
 
 typedef enum {
     STATUS_OK,
     STATUS_NULL_ARGUMENT,
     STATUS_NO_MEMORY,
     STATUS_INVALID_INPUT,
-    STATUS_OVERFLOW
+    STATUS_OVERFLOW,
+    STATUS_READ_ERROR
 } status_t;
 
 typedef struct {
@@ -39,25 +39,35 @@ void free_result(backup_result_t *result)
     result->total_importance = 0;
 }
 
-static status_t build_result(const file_info_t *files, const unsigned char *chosen, size_t count,
+static status_t build_result(const file_info_t *files, size_t count, size_t capacity,
+                             const unsigned char *take, unsigned long long importance,
                              backup_result_t *result)
 {
+    size_t width = capacity + 1;
+    size_t w = capacity;
     size_t picked = 0;
-    for (size_t i = 0; i < count; i++) {
-        picked += chosen[i];
+    for (size_t i = count; i > 0; i--) {
+        if (take[(i - 1) * width + w]) {
+            w -= (size_t)files[i - 1].size;
+            picked++;
+        }
     }
     if (picked == 0) {
         return STATUS_OK;
     }
-    result->files = malloc(picked * sizeof(file_info_t));
-    if (result->files == NULL) {
+    file_info_t *selected = malloc(picked * sizeof *selected);
+    if (selected == NULL) {
         return STATUS_NO_MEMORY;
     }
-    for (size_t i = 0; i < count; i++) {
-        if (chosen[i]) {
-            result->files[result->count++] = files[i];
-            result->total_size += files[i].size;
-            result->total_importance += files[i].importance;
+    result->files = selected;
+    result->count = picked;
+    result->total_size = capacity - w;
+    result->total_importance = importance;
+    w = capacity;
+    for (size_t i = count; i > 0; i--) {
+        if (take[(i - 1) * width + w]) {
+            selected[--picked] = files[i - 1];
+            w -= (size_t)files[i - 1].size;
         }
     }
     return STATUS_OK;
@@ -73,7 +83,7 @@ static status_t fill_table(const file_info_t *files, size_t count, size_t capaci
         }
         size_t size = (size_t)files[i].size;
         for (size_t w = capacity; w >= size; w--) {
-            if (files[i].importance > ULL_MAX - best[w - size]) {
+            if (files[i].importance > ULLONG_MAX - best[w - size]) {
                 return STATUS_OVERFLOW;
             }
             unsigned long long candidate = best[w - size] + files[i].importance;
@@ -86,81 +96,115 @@ static status_t fill_table(const file_info_t *files, size_t count, size_t capaci
     return STATUS_OK;
 }
 
+static status_t validate_files(const file_info_t *files, size_t count)
+{
+    if (count == 0) {
+        return STATUS_INVALID_INPUT;
+    }
+    if (count > SIZE_MAX / sizeof *files) {
+        return STATUS_NO_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const char *name = files[i].name;
+        if (name == NULL || *name == '\0' || files[i].size == 0) {
+            return STATUS_INVALID_INPUT;
+        }
+        for (const char *c = name; *c != '\0'; c++) {
+            if (isspace((unsigned char)*c)) {
+                return STATUS_INVALID_INPUT;
+            }
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(files[j].name, name) == 0) {
+                return STATUS_INVALID_INPUT;
+            }
+        }
+    }
+    return STATUS_OK;
+}
+
 status_t select_files(const file_info_t *files, size_t count, unsigned long long capacity,
                       backup_result_t *result)
 {
     if (files == NULL || result == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
-    result->files = NULL;
-    result->count = 0;
-    result->total_size = 0;
-    result->total_importance = 0;
+    *result = (backup_result_t){NULL, 0, 0, 0};
+    status_t status = validate_files(files, count);
+    if (status != STATUS_OK || capacity == 0) {
+        return status;
+    }
     if (capacity >= SIZE_MAX) {
         return STATUS_NO_MEMORY;
     }
     size_t cap = (size_t)capacity;
     size_t width = cap + 1;
-    if (count > SIZE_MAX / width) {
+    if (width > SIZE_MAX / sizeof(unsigned long long) || count > SIZE_MAX / width) {
         return STATUS_NO_MEMORY;
     }
-    unsigned long long *best = calloc(width, sizeof(unsigned long long));
-    unsigned char *take = calloc(count * width, 1);
-    unsigned char *chosen = calloc(count, 1);
-    if (best == NULL || take == NULL || chosen == NULL) {
+    unsigned long long *best = calloc(width, sizeof *best);
+    unsigned char *take = calloc(count * width, sizeof *take);
+    if (best == NULL || take == NULL) {
         free(best);
         free(take);
-        free(chosen);
         return STATUS_NO_MEMORY;
     }
-    status_t status = fill_table(files, count, cap, best, take);
+    status = fill_table(files, count, cap, best, take);
     if (status == STATUS_OK) {
-        size_t w = cap;
-        for (size_t i = count; i > 0; i--) {
-            if (take[(i - 1) * width + w]) {
-                chosen[i - 1] = 1;
-                w -= (size_t)files[i - 1].size;
-            }
-        }
-        status = build_result(files, chosen, count, result);
+        status = build_result(files, count, cap, take, best[cap], result);
     }
     free(best);
     free(take);
-    free(chosen);
     return status;
 }
 
-static status_t read_token(FILE *stream, char **token)
+static status_t read_line(FILE *stream, char **line, size_t *capacity)
 {
-    int c = fgetc(stream);
-    while (c != EOF && isspace(c)) {
-        c = fgetc(stream);
-    }
-    if (c == EOF) {
-        return STATUS_INVALID_INPUT;
-    }
-    size_t capacity = 16;
     size_t length = 0;
-    char *buffer = malloc(capacity);
-    if (buffer == NULL) {
-        return STATUS_NO_MEMORY;
-    }
-    while (c != EOF && !isspace(c)) {
-        if (length + 1 >= capacity) {
-            char *tmp = realloc(buffer, capacity * 2);
-            if (tmp == NULL) {
-                free(buffer);
+    int c;
+    while ((c = fgetc(stream)) != EOF && c != '\n') {
+        if (c == '\0') {
+            return STATUS_INVALID_INPUT;
+        }
+        if (length == *capacity - 1) {
+            size_t next = *capacity > SIZE_MAX / 2 ? SIZE_MAX : *capacity * 2;
+            if (next == *capacity) {
                 return STATUS_NO_MEMORY;
             }
-            buffer = tmp;
-            capacity *= 2;
+            char *grown = realloc(*line, next);
+            if (grown == NULL) {
+                return STATUS_NO_MEMORY;
+            }
+            *line = grown;
+            *capacity = next;
         }
-        buffer[length++] = (char)c;
-        c = fgetc(stream);
+        (*line)[length++] = (char)c;
     }
-    buffer[length] = '\0';
-    *token = buffer;
+    if (ferror(stream)) {
+        return STATUS_READ_ERROR;
+    }
+    if (c == EOF && length == 0) {
+        return STATUS_INVALID_INPUT;
+    }
+    (*line)[length] = '\0';
     return STATUS_OK;
+}
+
+static char *next_field(char **rest)
+{
+    char *start = *rest;
+    while (isspace((unsigned char)*start)) {
+        start++;
+    }
+    char *end = start;
+    while (*end != '\0' && !isspace((unsigned char)*end)) {
+        end++;
+    }
+    if (*end != '\0') {
+        *end++ = '\0';
+    }
+    *rest = end;
+    return start;
 }
 
 static status_t parse_ull(const char *text, unsigned long long *value)
@@ -174,25 +218,13 @@ static status_t parse_ull(const char *text, unsigned long long *value)
             return STATUS_INVALID_INPUT;
         }
         unsigned long long digit = (unsigned long long)(*text - '0');
-        if (result > (ULL_MAX - digit) / 10) {
+        if (result > (ULLONG_MAX - digit) / 10) {
             return STATUS_INVALID_INPUT;
         }
         result = result * 10 + digit;
     }
     *value = result;
     return STATUS_OK;
-}
-
-static status_t read_number(FILE *stream, unsigned long long *value)
-{
-    char *token = NULL;
-    status_t status = read_token(stream, &token);
-    if (status != STATUS_OK) {
-        return status;
-    }
-    status = parse_ull(token, value);
-    free(token);
-    return status;
 }
 
 void free_files(file_info_t *files, size_t count)
@@ -206,63 +238,91 @@ void free_files(file_info_t *files, size_t count)
     free(files);
 }
 
-static int is_duplicate_name(const file_info_t *files, size_t count, const char *name)
+static status_t parse_file_info(char *line, file_info_t *info)
 {
-    for (size_t i = 0; i < count; i++) {
-        if (strcmp(files[i].name, name) == 0) {
-            return 1;
-        }
+    const char *name = next_field(&line);
+    const char *size = next_field(&line);
+    const char *importance = next_field(&line);
+    if (*name == '\0' || *next_field(&line) != '\0' ||
+        parse_ull(size, &info->size) != STATUS_OK || info->size == 0 ||
+        parse_ull(importance, &info->importance) != STATUS_OK) {
+        return STATUS_INVALID_INPUT;
     }
-    return 0;
+    size_t length = strlen(name) + 1;
+    info->name = malloc(length);
+    if (info->name == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    memcpy(info->name, name, length);
+    return STATUS_OK;
 }
 
-static status_t read_file_info(FILE *stream, const file_info_t *previous, size_t previous_count,
-                               file_info_t *info)
+static status_t read_trailing_space(FILE *stream)
 {
-    status_t status = read_token(stream, &info->name);
-    if (status != STATUS_OK) {
-        return status;
+    int c;
+    while ((c = fgetc(stream)) != EOF) {
+        if (!isspace(c)) {
+            return STATUS_INVALID_INPUT;
+        }
     }
-    if (is_duplicate_name(previous, previous_count, info->name)) {
-        return STATUS_INVALID_INPUT;
-    }
-    status = read_number(stream, &info->size);
-    if (status != STATUS_OK) {
-        return status;
-    }
-    if (info->size == 0) {
-        return STATUS_INVALID_INPUT;
-    }
-    return read_number(stream, &info->importance);
+    return ferror(stream) ? STATUS_READ_ERROR : STATUS_OK;
 }
 
 status_t read_input(FILE *stream, file_info_t **files, size_t *count, unsigned long long *capacity)
 {
-    unsigned long long declared_count = 0;
-    status_t status = read_number(stream, &declared_count);
-    if (status == STATUS_OK) {
-        status = read_number(stream, capacity);
+    if (stream == NULL || files == NULL || count == NULL || capacity == NULL) {
+        return STATUS_NULL_ARGUMENT;
     }
-    if (status != STATUS_OK) {
-        return status;
-    }
-    if (declared_count == 0 || declared_count > SIZE_MAX) {
-        return STATUS_INVALID_INPUT;
-    }
-    size_t n = (size_t)declared_count;
-    file_info_t *array = calloc(n, sizeof(file_info_t));
-    if (array == NULL) {
+    size_t line_capacity = 128;
+    char *line = malloc(line_capacity);
+    if (line == NULL) {
         return STATUS_NO_MEMORY;
     }
-    for (size_t i = 0; i < n && status == STATUS_OK; i++) {
-        status = read_file_info(stream, array, i, &array[i]);
+    status_t status = read_line(stream, &line, &line_capacity);
+    unsigned long long declared_count = 0;
+    unsigned long long declared_capacity = 0;
+    if (status == STATUS_OK) {
+        char *rest = line;
+        const char *n = next_field(&rest);
+        const char *cap = next_field(&rest);
+        if (*next_field(&rest) != '\0' || parse_ull(n, &declared_count) != STATUS_OK ||
+            parse_ull(cap, &declared_capacity) != STATUS_OK || declared_count == 0) {
+            status = STATUS_INVALID_INPUT;
+        } else if (declared_count > SIZE_MAX / sizeof(file_info_t)) {
+            status = STATUS_NO_MEMORY;
+        }
     }
     if (status != STATUS_OK) {
-        free_files(array, n);
+        free(line);
+        return status;
+    }
+    size_t n = (size_t)declared_count;
+    file_info_t *array = malloc(n * sizeof *array);
+    if (array == NULL) {
+        free(line);
+        return STATUS_NO_MEMORY;
+    }
+    size_t size = 0;
+    while (size < n && status == STATUS_OK) {
+        status = read_line(stream, &line, &line_capacity);
+        if (status == STATUS_OK) {
+            status = parse_file_info(line, &array[size]);
+        }
+        if (status == STATUS_OK) {
+            size++;
+        }
+    }
+    if (status == STATUS_OK) {
+        status = read_trailing_space(stream);
+    }
+    free(line);
+    if (status != STATUS_OK) {
+        free_files(array, size);
         return status;
     }
     *files = array;
-    *count = n;
+    *count = size;
+    *capacity = declared_capacity;
     return STATUS_OK;
 }
 
@@ -287,6 +347,8 @@ static const char *status_message(status_t status)
         return "invalid input data";
     case STATUS_OVERFLOW:
         return "total importance overflow";
+    case STATUS_READ_ERROR:
+        return "input read error";
     default:
         return "unknown error";
     }

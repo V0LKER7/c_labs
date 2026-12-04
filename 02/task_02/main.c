@@ -3,13 +3,10 @@
 #include <limits.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define NAME_SIZE 64
-#define LINE_SIZE 512
-#define SALARY_EPSILON 1e-9
 
 typedef enum {
     STATUS_OK,
@@ -17,14 +14,13 @@ typedef enum {
     STATUS_NO_MEMORY,
     STATUS_INVALID_FLAG,
     STATUS_INVALID_DATA,
-    STATUS_DUPLICATE_ID,
     STATUS_FILE_ERROR
 } Status;
 
 typedef struct {
     unsigned int id;
-    char name[NAME_SIZE];
-    char surname[NAME_SIZE];
+    char *name;
+    char *surname;
     double salary;
 } Employee;
 
@@ -48,47 +44,129 @@ static Status parse_unsigned(const char *text, unsigned int *value)
     if (text[0] == '\0') {
         return STATUS_INVALID_DATA;
     }
-    unsigned long long number = 0;
+    unsigned int number = 0;
     for (const char *symbol = text; *symbol != '\0'; symbol++) {
         if (!isdigit((unsigned char)*symbol)) {
             return STATUS_INVALID_DATA;
         }
-        number = number * 10 + (unsigned long long)(*symbol - '0');
-        if (number > UINT_MAX) {
+        unsigned int digit = (unsigned int)(*symbol - '0');
+        if (number > (UINT_MAX - digit) / 10) {
             return STATUS_INVALID_DATA;
         }
+        number = number * 10 + digit;
     }
-    *value = (unsigned int)number;
+    *value = number;
     return STATUS_OK;
 }
 
-static Status parse_employee(const char *line, Employee *employee)
+static Status read_line(FILE *input, char **line, size_t *capacity, bool *has_line)
 {
-    char id_text[32];
-    char salary_text[64];
-    int consumed = 0;
-    int fields = sscanf(line, "%31s %63s %63s %63s %n", id_text, employee->name,
-                        employee->surname, salary_text, &consumed);
-    if (fields != 4 || line[consumed] != '\0') {
+    size_t length = 0;
+    int c;
+    while ((c = fgetc(input)) != EOF && c != '\n') {
+        if (c == '\0') {
+            return STATUS_INVALID_DATA;
+        }
+        if (length == *capacity - 1) {
+            size_t next = *capacity > SIZE_MAX / 2 ? SIZE_MAX : *capacity * 2;
+            if (next == *capacity) {
+                return STATUS_NO_MEMORY;
+            }
+            char *grown = realloc(*line, next);
+            if (grown == NULL) {
+                return STATUS_NO_MEMORY;
+            }
+            *line = grown;
+            *capacity = next;
+        }
+        (*line)[length++] = (char)c;
+    }
+    if (ferror(input)) {
+        return STATUS_FILE_ERROR;
+    }
+    (*line)[length] = '\0';
+    *has_line = c != EOF || length != 0;
+    return STATUS_OK;
+}
+
+static char *next_field(char **rest)
+{
+    char *start = *rest;
+    while (isspace((unsigned char)*start)) {
+        start++;
+    }
+    char *end = start;
+    while (*end != '\0' && !isspace((unsigned char)*end)) {
+        end++;
+    }
+    if (*end != '\0') {
+        *end++ = '\0';
+    }
+    *rest = end;
+    return start;
+}
+
+static char *copy_word(const char *word)
+{
+    size_t length = strlen(word) + 1;
+    char *copy = malloc(length);
+    if (copy != NULL) {
+        memcpy(copy, word, length);
+    }
+    return copy;
+}
+
+/* A parsed negative token is allowed only if its significand is exactly zero. */
+static bool is_negative_salary(const char *text)
+{
+    if (*text != '-') {
+        return false;
+    }
+    ++text;
+    bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    if (hex) {
+        text += 2;
+    }
+    char next = text[strspn(text, "0.")];
+    return strchr(hex ? "pP" : "eE", next) == NULL;
+}
+
+static Status parse_employee(char *line, Employee *employee)
+{
+    char *id = next_field(&line);
+    char *name = next_field(&line);
+    char *surname = next_field(&line);
+    char *salary = next_field(&line);
+    if (*next_field(&line) != '\0' || parse_unsigned(id, &employee->id) != STATUS_OK ||
+        !is_latin_word(name) || !is_latin_word(surname)) {
         return STATUS_INVALID_DATA;
     }
-    if (parse_unsigned(id_text, &employee->id) != STATUS_OK) {
+    char *end;
+    employee->salary = strtod(salary, &end);
+    if (end == salary || *end != '\0' || !isfinite(employee->salary) ||
+        is_negative_salary(salary)) {
         return STATUS_INVALID_DATA;
     }
-    if (!is_latin_word(employee->name) || !is_latin_word(employee->surname)) {
-        return STATUS_INVALID_DATA;
-    }
-    char *end = NULL;
-    employee->salary = strtod(salary_text, &end);
-    if (*end != '\0' || employee->salary < 0.0 || employee->salary > DBL_MAX) {
-        return STATUS_INVALID_DATA;
+    employee->name = copy_word(name);
+    employee->surname = copy_word(surname);
+    if (employee->name == NULL || employee->surname == NULL) {
+        free(employee->name);
+        free(employee->surname);
+        return STATUS_NO_MEMORY;
     }
     return STATUS_OK;
 }
 
-static bool is_blank_line(const char *line)
+void free_employees(Employee *employees, size_t count)
 {
-    return line[strspn(line, " \t\r\n")] == '\0';
+    if (employees == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        free(employees[i].name);
+        free(employees[i].surname);
+    }
+    free(employees);
 }
 
 Status read_employees(FILE *input, Employee **employees, size_t *count)
@@ -96,35 +174,45 @@ Status read_employees(FILE *input, Employee **employees, size_t *count)
     if (input == NULL || employees == NULL || count == NULL) {
         return STATUS_NULL_POINTER;
     }
+    size_t line_capacity = 128;
+    char *line = malloc(line_capacity);
+    if (line == NULL) {
+        return STATUS_NO_MEMORY;
+    }
     Employee *items = NULL;
     size_t size = 0;
     size_t capacity = 0;
-    char line[LINE_SIZE];
-    while (fgets(line, sizeof line, input) != NULL) {
-        size_t length = strlen(line);
-        if (length == sizeof line - 1 && line[length - 1] != '\n') {
-            free(items);
-            return STATUS_INVALID_DATA;
-        }
-        if (is_blank_line(line)) {
+    const size_t max_count = SIZE_MAX / sizeof *items;
+    Status status = STATUS_OK;
+    bool has_line = false;
+    while ((status = read_line(input, &line, &line_capacity, &has_line)) == STATUS_OK && has_line) {
+        if (line[strspn(line, " \t\r\v\f")] == '\0') {
             continue;
         }
         if (size == capacity) {
-            size_t new_capacity = capacity == 0 ? 8 : capacity * 2;
-            Employee *temp = realloc(items, new_capacity * sizeof *temp);
-            if (temp == NULL) {
-                free(items);
-                return STATUS_NO_MEMORY;
+            size_t next = capacity == 0 ? 1 : capacity > max_count / 2 ? max_count : capacity * 2;
+            if (next == capacity) {
+                status = STATUS_NO_MEMORY;
+                break;
             }
-            items = temp;
-            capacity = new_capacity;
+            Employee *grown = realloc(items, next * sizeof *items);
+            if (grown == NULL) {
+                status = STATUS_NO_MEMORY;
+                break;
+            }
+            items = grown;
+            capacity = next;
         }
-        Status status = parse_employee(line, &items[size]);
+        status = parse_employee(line, &items[size]);
         if (status != STATUS_OK) {
-            free(items);
-            return status;
+            break;
         }
         size++;
+    }
+    free(line);
+    if (status != STATUS_OK) {
+        free_employees(items, size);
+        return status;
     }
     *employees = items;
     *count = size;
@@ -133,17 +221,18 @@ Status read_employees(FILE *input, Employee **employees, size_t *count)
 
 static int compare_doubles(double left, double right, double epsilon)
 {
-    if (fabs(left - right) <= epsilon) {
-        return 0;
+    if (left < right) {
+        return right - left > epsilon ? -1 : 0;
     }
-    return left < right ? -1 : 1;
+    return left - right > epsilon ? 1 : 0;
 }
 
 static int compare_ascending(const void *left_ptr, const void *right_ptr)
 {
     const Employee *left = left_ptr;
     const Employee *right = right_ptr;
-    int result = compare_doubles(left->salary, right->salary, SALARY_EPSILON);
+    /* Only exactly equal salaries may tie in a qsort comparator. */
+    int result = compare_doubles(left->salary, right->salary, 0.0);
     if (result != 0) {
         return result;
     }
@@ -166,38 +255,14 @@ static int compare_descending(const void *left, const void *right)
     return compare_ascending(right, left);
 }
 
-static int compare_by_id(const void *left_ptr, const void *right_ptr)
-{
-    const Employee *left = left_ptr;
-    const Employee *right = right_ptr;
-    if (left->id == right->id) {
-        return 0;
-    }
-    return left->id < right->id ? -1 : 1;
-}
-
-static Status check_unique_ids(Employee *employees, size_t count)
-{
-    if (count < 2) {
-        return STATUS_OK;
-    }
-    qsort(employees, count, sizeof *employees, compare_by_id);
-    for (size_t i = 1; i < count; i++) {
-        if (employees[i].id == employees[i - 1].id) {
-            return STATUS_DUPLICATE_ID;
-        }
-    }
-    return STATUS_OK;
-}
-
 Status write_employees(FILE *output, const Employee *employees, size_t count)
 {
     if (output == NULL || (employees == NULL && count > 0)) {
         return STATUS_NULL_POINTER;
     }
     for (size_t i = 0; i < count; i++) {
-        if (fprintf(output, "%u %s %s %.2f\n", employees[i].id, employees[i].name,
-                    employees[i].surname, employees[i].salary) < 0) {
+        if (fprintf(output, "%u %s %s %.*g\n", employees[i].id, employees[i].name,
+                    employees[i].surname, DECIMAL_DIG, employees[i].salary) < 0) {
             return STATUS_FILE_ERROR;
         }
     }
@@ -234,8 +299,6 @@ static const char *status_message(Status status)
             return "invalid flag";
         case STATUS_INVALID_DATA:
             return "invalid data in input file";
-        case STATUS_DUPLICATE_ID:
-            return "duplicate id in input file";
         case STATUS_FILE_ERROR:
             return "file error";
         default:
@@ -267,15 +330,12 @@ int main(int argc, char *argv[])
     Employee *employees = NULL;
     size_t count = 0;
     status = read_employees(input, &employees, &count);
-    fclose(input);
-    if (status != STATUS_OK) {
-        fprintf(stderr, "Error: %s\n", status_message(status));
-        return 1;
+    if (fclose(input) != 0 && status == STATUS_OK) {
+        status = STATUS_FILE_ERROR;
     }
-    status = check_unique_ids(employees, count);
     if (status != STATUS_OK) {
         fprintf(stderr, "Error: %s\n", status_message(status));
-        free(employees);
+        free_employees(employees, count);
         return 1;
     }
     if (count > 1) {
@@ -284,14 +344,14 @@ int main(int argc, char *argv[])
     FILE *output = fopen(argv[3], "w");
     if (output == NULL) {
         fprintf(stderr, "Error: cannot open output file\n");
-        free(employees);
+        free_employees(employees, count);
         return 1;
     }
     status = write_employees(output, employees, count);
     if (fclose(output) != 0 && status == STATUS_OK) {
         status = STATUS_FILE_ERROR;
     }
-    free(employees);
+    free_employees(employees, count);
     if (status != STATUS_OK) {
         fprintf(stderr, "Error: %s\n", status_message(status));
         return 1;

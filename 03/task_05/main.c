@@ -190,22 +190,29 @@ static int by_id(const void *a, const void *b)
     return (x->id > y->id) - (x->id < y->id);
 }
 
+static const char *text_field(const Student *s, Field field)
+{
+    switch (field) {
+    case SURNAME: return s->surname;
+    case NAME: return s->name;
+    case GROUP: return s->group;
+    default: return NULL;
+    }
+}
+
 static int by_name(const void *a, const void *b)
 {
-    const Student *x = a, *y = b;
-    return strcmp(x->name, y->name);
+    return strcmp(text_field(a, NAME), text_field(b, NAME));
 }
 
 static int by_surname(const void *a, const void *b)
 {
-    const Student *x = a, *y = b;
-    return strcmp(x->surname, y->surname);
+    return strcmp(text_field(a, SURNAME), text_field(b, SURNAME));
 }
 
 static int by_group(const void *a, const void *b)
 {
-    const Student *x = a, *y = b;
-    return strcmp(x->group, y->group);
+    return strcmp(text_field(a, GROUP), text_field(b, GROUP));
 }
 
 static Status sort(Student *items, size_t count, Field field)
@@ -257,11 +264,7 @@ static Status next_match(const Student *items, size_t count, const Query *query,
             Status status = total_score(s, &score);
             if (status != OK) return status;
             match = score > query->number;
-        } else {
-            const char *text = query->field == NAME ? s->name :
-                query->field == SURNAME ? s->surname : s->group;
-            match = strcmp(text, query->text) == 0;
-        }
+        } else match = strcmp(text_field(s, query->field), query->text) == 0;
         if (match) {
             *out = s;
             return OK;

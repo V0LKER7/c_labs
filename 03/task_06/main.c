@@ -192,6 +192,12 @@ static Status load_file(const char *path, Vehicle **head, size_t *line_number)
     return status;
 }
 
+static int compare_stop_time(const Stop *a, const Stop *b)
+{
+    if (a->arrival != b->arrival) return a->arrival < b->arrival ? -1 : 1;
+    return (a->departure > b->departure) - (a->departure < b->departure);
+}
+
 static void sort_stops(Stop **head)
 {
     Stop *left = *head;
@@ -207,14 +213,49 @@ static void sort_stops(Stop **head)
     sort_stops(&right);
     Stop **tail = head;
     while (left && right) {
-        Stop **first = left->arrival < right->arrival ||
-                       (left->arrival == right->arrival && left->departure <= right->departure)
-                         ? &left : &right;
+        Stop **first = compare_stop_time(left, right) <= 0 ? &left : &right;
         *tail = *first;
         *first = (*first)->next;
         tail = &(*tail)->next;
     }
     *tail = left ? left : right;
+}
+
+static Status order_routes(Stop **head)
+{
+    int open = 0;
+    long long departure = 0;
+    sort_stops(head);
+    for (Stop **link = head; *link;) {
+        Stop *first = *link, *after = first;
+        Stop *start = NULL, *middle = NULL, *end = NULL;
+        if (departure > first->arrival) return ROUTE;
+        do {
+            Stop **slot = after->marker == 'S' ? &start : after->marker == 'E' ? &end : &middle;
+            if (*slot) return ROUTE; /* Repeated markers have no defined relative order. */
+            *slot = after;
+            after = after->next;
+        } while (after && compare_stop_time(first, after) == 0);
+
+        if (first->arrival != first->departure && first->next != after) return ROUTE;
+        /* Starting inside a route makes E precede S; M could then belong to either route. */
+        if (open && start && end && middle) return ROUTE;
+        Stop *order[] = {open ? middle : start, open ? end : middle, open ? start : end};
+        for (size_t i = 0; i < sizeof order / sizeof *order; ++i) {
+            const Stop *s = order[i];
+            if (!s) continue;
+            if (open ? s->marker == 'S' : s->marker != 'S') return ROUTE;
+            open = s->marker != 'E';
+        }
+        departure = first->departure;
+        for (size_t i = 0; i < sizeof order / sizeof *order; ++i) {
+            if (!order[i]) continue;
+            *link = order[i];
+            link = &order[i]->next;
+        }
+        *link = after;
+    }
+    return open ? ROUTE : OK;
 }
 
 static void observe_count(Winner *winner, const Vehicle *v, long long value, int maximize)
@@ -239,17 +280,10 @@ static Status measure(const Vehicle *v, Winner *w, long double epsilon)
     long long routes = 0, dwell = 0;
     long double path = 0, route = 0;
     const Stop *prev = NULL;
-    int open = 0;
     for (const Stop *s = v->stops; s; prev = s, s = s->next) {
-        if (prev && (prev->departure > s->arrival ||
-                     (prev->arrival == s->arrival && prev->departure == s->departure)))
-            return ROUTE;
         if (s->marker == 'S') {
-            if (open) return ROUTE;
-            open = 1;
             route = 0;
         } else {
-            if (!open) return ROUTE;
             long double segment = hypotl(s->x - prev->x, s->y - prev->y);
             if (!isfinite(segment) || compare_real(segment, LDBL_MAX - route, 0) >= 0)
                 return RANGE;
@@ -257,7 +291,6 @@ static Status measure(const Vehicle *v, Winner *w, long double epsilon)
             if (s->marker == 'E') {
                 if (compare_real(route, LDBL_MAX - path, 0) >= 0) return RANGE;
                 ++routes;
-                open = 0;
                 path += route;
                 observe_distance(&w[LONGEST_ROUTE], v, route, 1, epsilon);
                 observe_distance(&w[SHORTEST_ROUTE], v, route, -1, epsilon);
@@ -268,7 +301,7 @@ static Status measure(const Vehicle *v, Winner *w, long double epsilon)
         observe_count(&w[LONGEST_STOP], v, stop, 1);
         observe_count(&w[SHORTEST_STOP], v, stop, 0);
     }
-    if (open || !routes) return ROUTE;
+
     observe_count(&w[MOST_ROUTES], v, routes, 1);
     observe_count(&w[FEWEST_ROUTES], v, routes, 0);
     observe_distance(&w[LONGEST_PATH], v, path, 1, epsilon);
@@ -356,8 +389,8 @@ int main(int argc, char **argv)
     }
     if (status == OK && !head) status = EMPTY;
     for (Vehicle *v = head; v && status == OK; v = v->next) {
-        sort_stops(&v->stops);
-        status = measure(v, winners, epsilon);
+        status = order_routes(&v->stops);
+        if (status == OK) status = measure(v, winners, epsilon);
         if (status != OK) fprintf(stderr, "%s: ", v->id);
     }
     if (status == OK) status = dialog(winners);

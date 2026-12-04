@@ -1,5 +1,19 @@
 # 03. Код Хаффмана
 
+## Быстрый запуск на macOS
+
+Из каталога задания:
+
+```bash
+./run.sh
+```
+
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+
+Кодирует `examples/huffman-sample.txt`: из 7 байт получается 10 бит данных. Файл намеренно без завершающего перевода строки. Свой файл: `./run.sh my-data.bin`.
+
+Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
+
 ```sh
 cc -std=c99 -Wall -Wextra -pedantic main.c -o task
 printf 'AAAABBC' > sample.bin

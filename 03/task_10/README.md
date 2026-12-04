@@ -1,9 +1,23 @@
 # Задание 10. Дерево скобочного выражения
 
+## Быстрый запуск на macOS
+
+Из каталога задания:
+
+```bash
+./run.sh
+```
+
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+
+Читает `examples/tree-expressions.txt` и показывает дерево из `.build/trees.txt`. Свои выражения: `./run.sh my-expressions.txt my-trees.txt`.
+
+Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
+
 Сборка и запуск из `03/task_10` (C99, POSIX):
 
 ```sh
-cc -std=c99 -Wall -Wextra -pedantic main.c -lm -o task
+cc -std=c99 -Wall -Wextra -pedantic main.c -o task
 ./task expressions.txt trees.txt
 ```
 

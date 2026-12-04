@@ -60,7 +60,7 @@ static Status convert(int64_t number, unsigned r, char *out, size_t capacity)
         out[0] = '-';
         written = 1;
     }
-    uint64_t mask = bit_add(UINT64_MAX, UINT64_C(1) << r);
+    uint64_t mask = ~(UINTMAX_MAX << r);
     do {
         reversed[used] = digits[value & mask];
         used = bit_add(used, 1);

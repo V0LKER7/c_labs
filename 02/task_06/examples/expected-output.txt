@@ -1,0 +1,7 @@
+assigned: 6
+roman=1994 zeckendorf=9 lower=-255 upper=127 plain=42 word=hello
+assigned: 2 binary=11 invalid_base_as_10=77
+assigned: 1 literal_match_roman=42
+no roman digits: 0
+empty input: -1
+file assigned: 5 roman=2026 zeckendorf=4 base36=1295 real=3.5 tail=end

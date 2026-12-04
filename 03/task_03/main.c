@@ -66,8 +66,9 @@ static void pop(Heap *heap, const Node *nodes, unsigned *out)
 {
     *out = heap->items[0];
     unsigned last = heap->items[--heap->size];
-    unsigned pos = 0, child = 1;
-    while (child < heap->size) {
+    unsigned pos = 0;
+    while (pos < heap->size / 2) {
+        unsigned child = 2 * pos + 1;
         if (child + 1 < heap->size &&
             nodes[heap->items[child + 1]].weight < nodes[heap->items[child]].weight)
             ++child;
@@ -75,7 +76,6 @@ static void pop(Heap *heap, const Node *nodes, unsigned *out)
             break;
         heap->items[pos] = heap->items[child];
         pos = child;
-        child = 2 * pos + 1;
     }
     heap->items[pos] = last;
 }

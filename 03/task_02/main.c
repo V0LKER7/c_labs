@@ -1,39 +1,16 @@
 #include <ctype.h>
-#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 /* A minute m is stored at Fenwick index m + 1. */
-enum { MINUTES = 24 * 60, TOP_STEP = 1024,
-       TOKEN_CAPACITY = sizeof(uintmax_t) * CHAR_BIT + 2 };
+enum { MINUTES = 24 * 60, TOP_STEP = 1024 };
 typedef enum { OK, INVALID, OUT_OF_RANGE, NO_MEMORY, IO_ERROR } Status;
 
 typedef struct {
     uintmax_t id;
     unsigned start, finish;
 } Talk;
-
-static Status parse_positive(const char *text, uintmax_t *out)
-{
-    if (!text || !out)
-        return INVALID;
-    if (*text == '+')
-        ++text;
-    uintmax_t number = 0;
-    for (; *text; ++text) {
-        if (*text < '0' || *text > '9')
-            return INVALID;
-        unsigned digit = (unsigned)(*text - '0');
-        if (number > (UINTMAX_MAX - digit) / 10)
-            return OUT_OF_RANGE;
-        number = number * 10 + digit;
-    }
-    if (!number)
-        return INVALID;
-    *out = number;
-    return OK;
-}
 
 static Status parse_time(const char *text, unsigned *out)
 {
@@ -51,46 +28,74 @@ static Status parse_time(const char *text, unsigned *out)
     return OK;
 }
 
-/* Read one field, checking whether it must end the current row. */
-static Status read_token(FILE *in, char *text, size_t capacity, int last)
+static int skip_field_space(FILE *in, int c)
 {
-    if (!in || !text || capacity < 2)
-        return INVALID;
-    int c;
-    do {
-        c = fgetc(in);
-    } while (c != '\n' && isspace(c));
-
-    size_t used = 0;
-    while (c != EOF && !isspace(c)) {
-        if (!c || used == capacity - 1)
-            return INVALID;
-        text[used++] = (char)c;
-        c = fgetc(in);
-    }
     while (c != '\n' && isspace(c))
         c = fgetc(in);
+    return c;
+}
+
+/* Preserve row boundaries and leave the next field for its reader. */
+static Status finish_field(FILE *in, int c, int last)
+{
+    c = skip_field_space(in, c);
     if (ferror(in))
         return IO_ERROR;
-    if (!used || last != (c == '\n' || c == EOF))
+    if (last != (c == '\n' || c == EOF))
         return INVALID;
     if (!last && ungetc(c, in) == EOF)
         return IO_ERROR;
-    text[used] = '\0';
     return OK;
 }
 
 static Status read_positive(FILE *in, int last, uintmax_t *out)
 {
-    char text[TOKEN_CAPACITY];
-    Status status = read_token(in, text, sizeof(text), last);
-    return status == OK ? parse_positive(text, out) : status;
+    if (!in || !out)
+        return INVALID;
+    int c = skip_field_space(in, fgetc(in));
+    if (c == '+')
+        c = fgetc(in);
+
+    uintmax_t number = 0;
+    int overflow = 0;
+    while (c != EOF && !isspace(c)) {
+        if (c < '0' || c > '9')
+            return INVALID;
+        unsigned digit = (unsigned)(c - '0');
+        if (!overflow) {
+            if (number > (UINTMAX_MAX - digit) / 10)
+                overflow = 1;
+            else
+                number = number * 10 + digit;
+        }
+        c = fgetc(in);
+    }
+    Status status = finish_field(in, c, last);
+    if (status != OK)
+        return status;
+    if (overflow)
+        return OUT_OF_RANGE;
+    if (!number)
+        return INVALID;
+    *out = number;
+    return OK;
 }
 
 static Status read_time(FILE *in, int last, unsigned *out)
 {
+    if (!in || !out)
+        return INVALID;
     char text[6];
-    Status status = read_token(in, text, sizeof(text), last);
+    size_t used = 0;
+    int c = skip_field_space(in, fgetc(in));
+    while (c != EOF && !isspace(c)) {
+        if (!c || used == sizeof(text) - 1)
+            return INVALID;
+        text[used++] = (char)c;
+        c = fgetc(in);
+    }
+    text[used] = '\0';
+    Status status = finish_field(in, c, last);
     return status == OK ? parse_time(text, out) : status;
 }
 

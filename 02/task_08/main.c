@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,31 +66,30 @@ status_t add_in_columns(const char *left, const char *right, int base, char **re
     size_t left_length = strlen(left);
     size_t right_length = strlen(right);
     size_t max_length = left_length > right_length ? left_length : right_length;
+    if (max_length > SIZE_MAX - 2) {
+        return STATUS_NO_MEMORY;
+    }
     char *digits = malloc(max_length + 2);
     if (digits == NULL) {
         return STATUS_NO_MEMORY;
     }
+    size_t start = max_length + 1;
+    digits[start] = '\0';
     int carry = 0;
-    size_t length = 0;
     for (size_t i = 0; i < max_length; i++) {
-        int left_digit = i < left_length ? digit_value(left[left_length - 1 - i]) : 0;
-        int right_digit = i < right_length ? digit_value(right[right_length - 1 - i]) : 0;
+        int left_digit = left_length > 0 ? digit_value(left[--left_length]) : 0;
+        int right_digit = right_length > 0 ? digit_value(right[--right_length]) : 0;
         int sum = left_digit + right_digit + carry;
-        digits[length++] = digit_char(sum % base);
+        digits[--start] = digit_char(sum % base);
         carry = sum / base;
     }
-    if (carry > 0) {
-        digits[length++] = digit_char(carry);
+    if (carry != 0) {
+        digits[--start] = digit_char(carry);
     }
-    while (length > 1 && digits[length - 1] == '0') {
-        length--;
+    while (start < max_length && digits[start] == '0') {
+        start++;
     }
-    for (size_t i = 0; i < length / 2; i++) {
-        char tmp = digits[i];
-        digits[i] = digits[length - 1 - i];
-        digits[length - 1 - i] = tmp;
-    }
-    digits[length] = '\0';
+    memmove(digits, digits + start, max_length + 2 - start);
     *result = digits;
     return STATUS_OK;
 }
@@ -164,34 +164,34 @@ static void show(const char *title, status_t status, const char *value)
 int main(void)
 {
     char *result = NULL;
-    status_t status = sum_in_base(&result, 16, 3, "FF", "1", "a0");
+    status_t status = sum_in_base(&result, 16, 3, (const char *)"FF", (const char *)"1", (const char *)"a0");
     show("base 16: FF + 1 + a0", status, result);
     free(result);
     result = NULL;
 
-    status = sum_in_base(&result, 2, 3, "1010", "0110", "1");
+    status = sum_in_base(&result, 2, 3, (const char *)"1010", (const char *)"0110", (const char *)"1");
     show("base 2: 1010 + 0110 + 1", status, result);
     free(result);
     result = NULL;
 
-    status = sum_in_base(&result, 10, 2, "99999999999999999999999999999999", "1");
+    status = sum_in_base(&result, 10, 2, (const char *)"99999999999999999999999999999999", (const char *)"1");
     show("base 10: 99...9 (32 digits) + 1", status, result);
     free(result);
     result = NULL;
 
-    status = sum_in_base(&result, 36, 2, "ZZZ", "1");
+    status = sum_in_base(&result, 36, 2, (const char *)"ZZZ", (const char *)"1");
     show("base 36: ZZZ + 1", status, result);
     free(result);
     result = NULL;
 
-    status = sum_in_base(&result, 10, 2, "000", "0000");
+    status = sum_in_base(&result, 10, 2, (const char *)"000", (const char *)"0000");
     show("base 10: 000 + 0000", status, result);
     free(result);
     result = NULL;
 
-    status = sum_in_base(&result, 8, 2, "17", "8");
+    status = sum_in_base(&result, 8, 2, (const char *)"17", (const char *)"8");
     show("base 8: 17 + 8", status, result);
-    status = sum_in_base(&result, 40, 1, "1");
+    status = sum_in_base(&result, 40, 1, (const char *)"1");
     show("base 40", status, result);
     return 0;
 }

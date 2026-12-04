@@ -8,9 +8,9 @@ typedef struct { unsigned char *ptr; size_t len; } Bytes;
 typedef struct { Bytes bytes; size_t cap; } Buffer;
 
 typedef struct Node {
-    Bytes word;
-    size_t count;
+    size_t length, count;
     struct Node *left, *right, *parent;
+    unsigned char word[];
 } Node;
 
 typedef struct { Node *root; size_t size; } Tree;
@@ -32,26 +32,23 @@ static Status push_byte(Buffer *buf, unsigned char byte)
     return OK;
 }
 
-static int compare(Bytes a, Bytes b)
+static int compare(const unsigned char *a, size_t n, const unsigned char *b, size_t m)
 {
-    size_t common = a.len < b.len ? a.len : b.len;
-    int cmp = memcmp(a.ptr, b.ptr, common);
-    return cmp ? cmp : (a.len > b.len) - (a.len < b.len);
+    int cmp = memcmp(a, b, n < m ? n : m);
+    return cmp ? cmp : (n > m) - (n < m);
 }
 
 static Status add_node(Tree *tree, Node **link, Node *parent, Bytes word, size_t count)
 {
     if (!word.len || !count) return INVALID;
-    if (tree->size == SIZE_MAX) return RANGE;
-    Node *node = malloc(sizeof *node);
+    if (tree->size == SIZE_MAX || word.len > SIZE_MAX - sizeof(Node)) return RANGE;
+    Node *node = malloc(sizeof *node + word.len);
     if (!node) return MEMORY;
-    unsigned char *copy = malloc(word.len);
-    if (!copy) {
-        free(node);
-        return MEMORY;
-    }
-    memcpy(copy, word.ptr, word.len);
-    *node = (Node){ { copy, word.len }, count, NULL, NULL, parent };
+    node->length = word.len;
+    node->count = count;
+    node->left = node->right = NULL;
+    node->parent = parent;
+    memcpy(node->word, word.ptr, word.len);
     *link = node;
     ++tree->size;
     return OK;
@@ -63,7 +60,7 @@ static Status insert(Tree *tree, Bytes word)
     Node *parent = NULL;
     while (*link) {
         Node *node = *link;
-        int cmp = compare(word, node->word);
+        int cmp = compare(word.ptr, word.len, node->word, node->length);
         if (!cmp) {
             if (node->count == SIZE_MAX) return RANGE;
             ++node->count;
@@ -80,7 +77,7 @@ static Status frequency(const Tree *tree, Bytes word, size_t *out)
     if (!word.len) return INVALID;
     const Node *node = tree->root;
     while (node) {
-        int cmp = compare(word, node->word);
+        int cmp = compare(word.ptr, word.len, node->word, node->length);
         if (!cmp) break;
         node = cmp < 0 ? node->left : node->right;
     }
@@ -100,7 +97,7 @@ static void clear(Tree *tree)
                 if (parent->left == node) parent->left = NULL;
                 else parent->right = NULL;
             }
-            free(node->word.ptr);
+
             free(node);
             node = parent;
         }
@@ -156,7 +153,7 @@ static Status extreme(const Tree *tree, int longest, const Node **out)
 {
     *out = leftmost(tree->root);
     for (const Node *node = *out; node; node = successor(node)) {
-        if (longest ? node->word.len > (*out)->word.len : node->word.len < (*out)->word.len)
+        if (longest ? node->length > (*out)->length : node->length < (*out)->length)
             *out = node;
     }
     return OK;
@@ -167,7 +164,7 @@ static int by_frequency(const void *a, const void *b)
     const Node *left = *(const Node *const *)a;
     const Node *right = *(const Node *const *)b;
     if (left->count != right->count) return left->count > right->count ? -1 : 1;
-    return compare(left->word, right->word);
+    return compare(left->word, left->length, right->word, right->length);
 }
 
 static Status top_words(const Tree *tree, size_t n, const Node ***out, size_t *length)
@@ -303,8 +300,8 @@ static Status write_tree(FILE *file, Tree tree)
             if (fputs("#\n", file) == EOF) return IO;
         } else {
             if (fprintf(file, "%zu ", node->count) < 0) return IO;
-            for (size_t i = 0; i < node->word.len; ++i)
-                if (fprintf(file, "%02X", (unsigned int)node->word.ptr[i]) < 0) return IO;
+            for (size_t i = 0; i < node->length; ++i)
+                if (fprintf(file, "%02X", (unsigned int)node->word[i]) < 0) return IO;
             if (fputc('\n', file) == EOF) return IO;
         }
     }
@@ -352,7 +349,7 @@ static Status read_tree(FILE *file, Tree *tree)
     if (status == OK) {
         const Node *previous = NULL;
         for (const Node *node = leftmost(tree->root); node; node = successor(node)) {
-            if (previous && compare(previous->word, node->word) >= 0) {
+            if (previous && compare(previous->word, previous->length, node->word, node->length) >= 0) {
                 status = INVALID;
                 break;
             }
@@ -389,8 +386,8 @@ static Status load(const char *path, Tree *tree)
 static Status print_word(const Node *node)
 {
     if (putchar('"') == EOF) return IO;
-    for (size_t i = 0; i < node->word.len; ++i) {
-        unsigned char c = node->word.ptr[i];
+    for (size_t i = 0; i < node->length; ++i) {
+        unsigned char c = node->word[i];
         if ((c == '\\' || c == '"') && putchar('\\') == EOF) return IO;
         if (c >= 32 && c < 127) {
             if (putchar(c) == EOF) return IO;
