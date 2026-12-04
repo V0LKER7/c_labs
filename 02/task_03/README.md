@@ -1,12 +1,38 @@
 # Задание 3. Поиск подстроки в файлах
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
 
-Из каталога задания:
+Выполните блоки по порядку в одной сессии Bash из корня репозитория. Бинарный файл и результаты проверок остаются во временном каталоге `$build`; файлы примеров не меняются.
 
 ```bash
-./run.sh
+root=$(pwd -P)
+build=$(mktemp -d)
+examples="$root/02/task_03/examples"
+cc -std=c99 -Wall -Wextra -pedantic -Werror "$root/02/task_03/main.c" -o "$build/task"
+first="$examples/search-first.txt"
+second="$examples/search-second.txt"
+"$build/task" abc "$first" "$second"
 ```
+
+Демо: четыре совпадения в первом файле, ни одного во втором, код 0.
+
+`aa` в `aaaa` даёт три перекрывающихся совпадения. Подстрока с переводом строки `$'c\nx'` находится на границах строк 1–2 и 2–3. Оба запуска завершаются кодом 0.
+
+```bash
+"$build/task" aa "$second" > "$build/overlap.txt"
+printf '%s\n' "File: $second" '  line 1, column 1' '  line 1, column 2' \
+  '  line 1, column 3' | diff -u - "$build/overlap.txt"
+
+"$build/task" $'c\nx' "$first" > "$build/newline.txt"
+printf '%s\n' "File: $first" '  line 1, column 6' '  line 2, column 9' |
+  diff -u - "$build/newline.txt"
+```
+
+Короткий вариант для штатного демо: `./02/task_03/run.sh` (собирает в `.build` внутри каталога задания).
+
+## Быстрый запуск из каталога задания на macOS
+
+Команда: `./run.sh`.
 
 Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
 
@@ -24,8 +50,8 @@
 - Ошибка открытия одного файла записывается в его статус, остальные файлы обрабатываются.
 - Один путь в CLI демонстрирует вызов вариативной функции. При нескольких путях CLI передаёт их массивом тому же поисковому ядру. Искусственного ограничения на число файлов нет; длина подстроки вычисляется один раз на поиск.
 
-## Сборка
-`gcc -std=c99 -Wall -Wextra -pedantic -o task3 main.c`
+## Сборка из каталога задания
+`cc -std=c99 -Wall -Wextra -pedantic -Werror -o task3 main.c`
 
 ## Тесты
 `f1.txt`: `abcabc\nxabcx abc\n  \tab\n`, `f2.txt`: `aaaa\nnothing here\n`, `f3.txt` пустой.

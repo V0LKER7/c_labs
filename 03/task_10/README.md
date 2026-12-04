@@ -1,6 +1,36 @@
 # Задание 10. Дерево скобочного выражения
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
+
+Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+
+```bash
+build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_10/main.c -o "$build/task"
+```
+
+Демонстрация: в выходном файле корень `A`, его дети `B` и `C` с отступом в два пробела, более глубокие узлы — с большим отступом (полный вывод ниже).
+
+```bash
+"$build/task" 03/task_10/examples/tree-expressions.txt "$build/trees.txt"
+cat "$build/trees.txt"
+```
+
+Граничные проверки: один лист `Leaf` без завершающего перевода строки даёт строку `Leaf` с переводом строки; `A()` отклоняется с `Invalid expression on line 1` и ненулевым кодом.
+
+```bash
+printf 'Leaf' > "$build/leaf.txt"
+"$build/task" "$build/leaf.txt" "$build/leaf-tree.txt"
+cat "$build/leaf-tree.txt"
+printf 'A()\n' > "$build/invalid-tree.txt"
+if "$build/task" "$build/invalid-tree.txt" "$build/invalid-output.txt"; then
+  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+  false
+else
+  printf 'Код выхода: %s\n' "$?"
+fi
+```
+
+## Запуск скриптом из каталога задания
 
 Из каталога задания:
 
@@ -8,18 +38,11 @@
 ./run.sh
 ```
 
-Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Повторный запуск перезаписывает сборку и результаты примера в `.build`.
 
 Читает `examples/tree-expressions.txt` и показывает дерево из `.build/trees.txt`. Свои выражения: `./run.sh my-expressions.txt my-trees.txt`.
 
 Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
-
-Сборка и запуск из `03/task_10` (C99, POSIX):
-
-```sh
-cc -std=c99 -Wall -Wextra -pedantic main.c -o task
-./task expressions.txt trees.txt
-```
 
 Одна строка входного файла — одно дерево. Грамматика:
 

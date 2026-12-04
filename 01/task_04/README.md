@@ -1,5 +1,37 @@
 # Задание 4: обработка текстового файла
 
+## Запуск из корня репозитория
+
+Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+
+```bash
+(
+  set -e
+  build=$(mktemp -d)
+  printf 'Каталог сборки: %s\n' "$build"
+  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_04/main.c -o "$build/task01-04"
+
+  # Обычный пример: удаляем цифры, результат — одна строка abc XYZ! (код 0).
+  printf '%s\n' 'abc123 XYZ!' > "$build/sample.txt"
+  "$build/task01-04" -d "$build/sample.txt"
+  cat "$build/out_sample.txt"
+  printf '%s\n' 'abc XYZ!' | diff - "$build/out_sample.txt"
+  # Пустой вход: создаётся пустой файл (код 0).
+  : > "$build/empty.txt"
+  "$build/task01-04" -d "$build/empty.txt"
+  test -f "$build/out_empty.txt" && test ! -s "$build/out_empty.txt" || exit 1
+  # Совпадающие пути: Error: input and output paths must differ (код 1).
+  if "$build/task01-04" -nd "$build/sample.txt" "$build/./sample.txt"; then
+    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
+    exit 1
+  else
+    rc=$?
+    printf 'Код выхода: %s\n' "$rc"
+    test "$rc" -eq 1
+  fi
+)
+```
+
 ## Условие
 
 Флаг и путь к входному файлу. Если после "-" или "/" стоит необязательная "n" (`-nd`, `/ni`, ...), путь к выходному файлу третий аргумент, иначе имя выходного файла это имя входного с префиксом "out_". Флаги:
@@ -16,15 +48,15 @@
 4. Для `-a` код записывается заглавными hex-цифрами без ведущих нулей, переводы строк сохраняются, цифры остаются как есть.
 5. Совпадение входного и выходного файла определяется по устройству и inode (`stat`), поэтому `sample.txt` и `./sample.txt` считаются одним файлом. Ошибки открытия, ошибки записи обрабатываются; файлы закрываются во всех ветках.
 
-## Сборка
+## Сборка из каталога задачи
 
 ```
 gcc -std=c99 -Wall -Wextra -pedantic -o task04 main.c
 ```
 
-## Тесты
+## Примеры из каталога задачи
 
-Входной файл `tests/sample.txt`:
+Для примеров создайте в рабочем каталоге `sample.txt`:
 
 ```
 abc123 XYZ!

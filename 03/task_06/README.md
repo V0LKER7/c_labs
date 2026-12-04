@@ -1,6 +1,35 @@
 # 06. Учёт городского транспорта
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
+
+Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+
+```bash
+build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_06/main.c -o "$build/task" -lm
+```
+
+Демонстрация: после меню выводятся `Longest path: A7 5` и `Most total dwell: A7 30`.
+
+```bash
+"$build/task" 03/task_06/examples/stop-start.txt 03/task_06/examples/stop-finish.txt \
+  < 03/task_06/examples/transport-queries.txt
+```
+
+Граничные проверки: две остановки с нулевой стоянкой дают `Most total dwell: A7 0`; одна начальная остановка без конечной вызывает `A7: invalid route or conflicting timestamps` и ненулевой код.
+
+```bash
+printf '0 0\nA7 29.02.2024 12:00:00 29.02.2024 12:00:00 S\n' > "$build/start.txt"
+printf '3 4\nA7 29.02.2024 12:00:01 29.02.2024 12:00:01 E\n' > "$build/finish.txt"
+printf '9\n0\n' | "$build/task" "$build/start.txt" "$build/finish.txt"
+if "$build/task" "$build/start.txt" < /dev/null; then
+  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+  false
+else
+  printf 'Код выхода: %s\n' "$?"
+fi
+```
+
+## Запуск скриптом из каталога задания
 
 Из каталога задания:
 
@@ -8,18 +37,11 @@
 ./run.sh
 ```
 
-Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Повторный запуск перезаписывает сборку и результаты примера в `.build`.
 
 Читает `examples/stop-start.txt`, `examples/stop-finish.txt` и запросы из `examples/transport-queries.txt`. Показывает путь 5 и суммарную стоянку 30 секунд. `./run.sh --interactive` открывает меню с примерами остановок. Свои данные: `./run.sh stop-a.txt stop-b.txt`.
 
 Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
-
-Из корня репозитория:
-
-```sh
-cc -std=c99 -Wall -Wextra -pedantic 03/task_06/main.c -lm -o task
-./task stop1.txt stop2.txt
-```
 
 ## Формат файла остановки
 
@@ -64,8 +86,4 @@ A7 29.02.2024 23:59:30 29.02.2024 23:59:40 S
 A7 01.03.2024 00:01:00 01.03.2024 00:01:20 E
 ```
 
-```sh
-printf '3\n9\n0\n' | ./task stop2.txt stop1.txt
-```
-
-После меню программа выводит `Longest path: A7 5` и `Most total dwell: A7 30`.
+Для команд `3`, `9`, `0` после меню программа выводит `Longest path: A7 5` и `Most total dwell: A7 30`.

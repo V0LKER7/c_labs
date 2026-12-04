@@ -1,5 +1,39 @@
 # Задание 7: слияние файлов и преобразование лексем
 
+## Запуск из корня репозитория
+
+Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+
+```bash
+(
+  set -e
+  build=$(mktemp -d)
+  printf 'Каталог сборки: %s\n' "$build"
+  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_07/main.c -o "$build/task01-07"
+
+  # Обычный пример: лексемы чередуются, выход — a1 X b2 Y (код 0).
+  printf 'a1\t b2\n' > "$build/first.txt"
+  printf 'X\nY\n' > "$build/second.txt"
+  "$build/task01-07" -r "$build/first.txt" "$build/second.txt" "$build/out.txt"
+  cat "$build/out.txt"
+  printf 'a1 X b2 Y\n' | diff - "$build/out.txt"
+  # Первый файл пуст: остаются лексемы второго, X Y (код 0).
+  : > "$build/empty.txt"
+  "$build/task01-07" -r "$build/empty.txt" "$build/second.txt" "$build/out.txt"
+  cat "$build/out.txt"
+  printf 'X Y\n' | diff - "$build/out.txt"
+  # Нет входного файла: Error: cannot open file (код 1).
+  if "$build/task01-07" -a "$build/missing.txt" "$build/out.txt"; then
+    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
+    exit 1
+  else
+    rc=$?
+    printf 'Код выхода: %s\n' "$rc"
+    test "$rc" -eq 1
+  fi
+)
+```
+
 ## Условие
 
 Флаг и пути к файлам:
@@ -16,15 +50,15 @@
 4. `-a`: для лексемы с номером i порядок проверок: `i % 10 == 0`, затем `i % 2 == 0`, затем `i % 5 == 0`; `transform_token` пишет результат в рабочий буфер размером `4 * длина + 1` (код символа в системе 4 занимает до 4 цифр).
 5. Запись лексем и пробелов-разделителей вынесена в `write_token`.
 
-## Сборка
+## Сборка из каталога задачи
 
 ```
 gcc -std=c99 -Wall -Wextra -pedantic -o task07 main.c
 ```
 
-## Тесты
+## Примеры из каталога задачи
 
-Входные файлы лежат в `tests/`: `f1.txt` = `a1  b2<TAB>c3<LF>d4 e5`, `f2.txt` = `X Y Z W` с лишними пробелами, `text.txt` с 11 лексемами.
+Для примеров создайте `f1.txt` с `a1  b2<TAB>c3<LF>d4 e5`, `f2.txt` с `X Y Z W` и `text.txt` с `one TWO THREE FOUR Five SIX seven EIGHT nine TEN eleven`. `<TAB>` и `<LF>` обозначают табуляцию и перевод строки.
 
 ```
 $ ./task07 -r f1.txt f2.txt out.txt

@@ -1,6 +1,36 @@
 # 05. Студенты
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
+
+Выполняйте блоки по порядку в одной сессии Bash из корня репозитория. Нужен `cc`; на macOS его можно установить командой `xcode-select --install` (Homebrew не нужен). Бинарник и создаваемые файлы остаются во временном каталоге.
+
+```bash
+build=$(mktemp -d) && cc -std=c99 -Wall -Wextra -pedantic -Werror 03/task_05/main.c -o "$build/task"
+```
+
+Демонстрация: поиск по группе находит Anna Reed, а в трассировке две строки: `Anna Reed | MAI 01 | 4.80` и `Reed Anna`.
+
+```bash
+"$build/task" 03/task_05/examples/students.txt "$build/trace.txt" \
+  < 03/task_05/examples/student-commands.txt
+cat "$build/trace.txt"
+```
+
+Граничные проверки: поиск отсутствующего ID даёт `No students found.`; строка с четырьмя оценками вместо пяти вызывает `Invalid student record at line 1.` и ненулевой код.
+
+```bash
+printf 'find id 999\nquit\n' |
+  "$build/task" 03/task_05/examples/students.txt "$build/not-found-trace.txt"
+printf '%s\n' '1 Anna Reed MAI 4 5 5 5' > "$build/invalid-students.txt"
+if "$build/task" "$build/invalid-students.txt" "$build/invalid-trace.txt" < /dev/null; then
+  printf '%s\n' 'Ошибка проверки: ожидался отказ' >&2
+  false
+else
+  printf 'Код выхода: %s\n' "$?"
+fi
+```
+
+## Запуск скриптом из каталога задания
 
 Из каталога задания:
 
@@ -8,16 +38,11 @@
 ./run.sh
 ```
 
-Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
+Скрипт собирает `main.c` в `.build/task` и запускает пример. Повторный запуск перезаписывает сборку и результаты примера в `.build`.
 
 Читает `examples/students.txt` и выполняет `examples/student-commands.txt`; трассировка сохраняется в `.build/student-trace.txt` и печатается в терминале. `./run.sh --interactive` открывает меню с этими же студентами. Свой файл: `./run.sh my-students.txt my-trace.txt`.
 
 Если после распаковки снят флаг исполнения, используйте `bash run.sh`. Только сборка: `./run.sh --build-only`.
-
-```sh
-cc -std=c99 -Wall -Wextra -pedantic -Werror main.c -o task
-./task students.txt trace.txt
-```
 
 Программа использует POSIX для проверки, что трассировка и вход не указывают на один файл (в том числе через символьную или жёсткую ссылку).
 
@@ -48,11 +73,7 @@ id имя фамилия группа оценка1 оценка2 оценка3 
 2 Boris Lane MAI-02 2 3 4 3 3
 ```
 
-```sh
-printf 'find group "MAI 01"\nsort surname\ntrace id 1\ntrace above\nquit\n' | ./task students.txt trace.txt
-```
-
-`trace.txt`:
+Трассировка при `trace id 1` и `trace above` для этого примера:
 
 ```text
 Anna Reed | MAI 01 | 4.80

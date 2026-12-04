@@ -1,5 +1,32 @@
 # Задание 1: флаги для числа x
 
+## Запуск из корня репозитория
+
+Выполните блок целиком в Bash из корня `projects/c_labs` (нужен `cc`). Файлы создаются во временном каталоге, путь к нему выводится при запуске.
+
+```bash
+(
+  set -e
+  build=$(mktemp -d)
+  printf 'Каталог сборки: %s\n' "$build"
+  cc -std=c99 -Wall -Wextra -pedantic -Werror 01/task_01/main.c -o "$build/task01-01"
+
+  # Обычный пример: кратные 10 до 100 (код 0).
+  "$build/task01-01" 10 -h
+  # Граница: шестнадцатеричное представление нуля — 0 (код 0).
+  "$build/task01-01" 0 -s
+  # Переполнение 21!: Error: result does not fit into 64 bits (код 1).
+  if "$build/task01-01" 21 -f; then
+    printf 'Ошибка: ожидался код 1, получен 0\n' >&2
+    exit 1
+  else
+    rc=$?
+    printf 'Код выхода: %s\n' "$rc"
+    test "$rc" -eq 1
+  fi
+)
+```
+
 ## Условие
 
 Программе подаются число x и флаг (начинается с "-" или "/"):
@@ -22,13 +49,13 @@
 8. `-f`: цикл умножения с проверкой переполнения (максимум 20!).
 9. Вычисления в функциях `find_multiples`, `classify_number` и т.д. возвращают `status_t`; печать только в `run_*`.
 
-## Сборка
+## Сборка из каталога задачи
 
 ```
 gcc -std=c99 -Wall -Wextra -pedantic -o task01 main.c
 ```
 
-## Тесты
+## Примеры из каталога задачи
 
 ```
 $ ./task01 10 -h
@@ -121,6 +148,6 @@ stderr: Error: unknown flag
 
 ```
 $ ./task01 5
-stderr: Usage: /tmp/t01 <x> <flag> or /tmp/t01 <flag> <x>, flags: -h -p -s -e -a -f
+stderr: Usage: ./task01 <x> <flag> or ./task01 <flag> <x>, flags: -h -p -s -e -a -f
 ```
 

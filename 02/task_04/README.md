@@ -1,12 +1,38 @@
 # Задание 4. Выбор файлов для резервного копирования
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
 
-Из каталога задания:
+Выполните блоки по порядку в одной сессии Bash из корня репозитория. Бинарный файл и результаты проверок остаются во временном каталоге `$build`; файлы примеров не меняются.
 
 ```bash
-./run.sh
+root=$(pwd -P)
+build=$(mktemp -d)
+examples="$root/02/task_04/examples"
+cc -std=c99 -Wall -Wextra -pedantic -Werror "$root/02/task_04/main.c" -o "$build/task"
+"$build/task" < "$examples/backup-files.txt"
 ```
+
+Демо: `TOTAL_SIZE 7`, `TOTAL_IMPORTANCE 90`, `FILES 2`, затем `b` и `d` (код 0). Программа читает из стандартного ввода, а не из аргументов.
+
+При нулевой вместимости ничего не выбирается (код 0). Повторяющееся имя файла отклоняется (код 1).
+
+```bash
+printf '%s\n' '1 0' 'x 1 5' > "$build/zero-capacity.txt"
+"$build/task" < "$build/zero-capacity.txt" > "$build/actual.txt"
+printf '%s\n' 'TOTAL_SIZE 0' 'TOTAL_IMPORTANCE 0' 'FILES 0' | diff -u - "$build/actual.txt"
+
+printf '%s\n' '2 3' 'x 1 5' 'x 2 6' > "$build/duplicate.txt"
+status=0
+"$build/task" < "$build/duplicate.txt" 2> "$build/error.txt" || status=$?
+test "$status" -eq 1
+grep -Fx 'Error: invalid input data' "$build/error.txt"
+```
+
+Короткий вариант для штатного демо: `./02/task_04/run.sh` (собирает в `.build` внутри каталога задания).
+
+## Быстрый запуск из каталога задания на macOS
+
+Команда: `./run.sh`.
 
 Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
 
@@ -31,8 +57,8 @@ FILES k
 - `select_files` проверяет положительность количества и размеров, непустые имена без пробелов и их уникальность, а также переполнение размеров таблицы и суммы важности. Имена в `backup_result_t` заимствованы из исходных описаний; `free_result` освобождает только массив результата.
 - При чтении проверяется точное количество полей в каждой строке. После записей допустимы только пробельные символы до EOF; байты NUL недопустимы.
 
-## Сборка
-`gcc -std=c99 -Wall -Wextra -pedantic -o task4 main.c`
+## Сборка из каталога задания
+`cc -std=c99 -Wall -Wextra -pedantic -Werror -o task4 main.c`
 
 ## Тесты
 | Ввод | Вывод |

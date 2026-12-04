@@ -1,12 +1,37 @@
 # Задание 1. Обработка строк по флагу
 
-## Быстрый запуск на macOS
+## Запуск из корня репозитория
 
-Из каталога задания:
+Выполните блоки по порядку в одной сессии Bash из корня репозитория. Бинарный файл и результаты проверок остаются во временном каталоге `$build`; файлы примеров не меняются.
 
 ```bash
-./run.sh
+root=$(pwd -P)
+build=$(mktemp -d)
+examples="$root/02/task_01/examples"
+cc -std=c99 -Wall -Wextra -pedantic -Werror "$root/02/task_01/main.c" -o "$build/task"
+IFS= read -r text < "$examples/sample-text.txt"
+"$build/task" -n "$text"
 ```
+
+Демо: `123abc, !`, код 0.
+
+Пустая строка с `-r` даёт ровно один перевод строки (код 0). Отрицательный seed для `-c` отклоняется (код 1, диагностика в `stderr`).
+
+```bash
+"$build/task" -r '' > "$build/actual.txt"
+printf '\n' | diff -u - "$build/actual.txt"
+
+status=0
+"$build/task" -c A -5 B 2> "$build/error.txt" || status=$?
+test "$status" -eq 1
+grep -Fx 'Error: invalid unsigned number' "$build/error.txt"
+```
+
+Короткий вариант для штатного демо: `./02/task_01/run.sh` (собирает в `.build` внутри каталога задания).
+
+## Быстрый запуск из каталога задания на macOS
+
+Команда: `./run.sh`.
 
 Скрипт собирает `main.c` в `.build/task` и запускает пример. Если компилятор ещё не установлен, один раз выполните `xcode-select --install` и дождитесь установки Command Line Tools. Homebrew не нужен.
 
@@ -32,8 +57,8 @@
 - Seed разбирается вручную, только цифры, с проверкой переполнения `unsigned int`.
 - Все функции возвращают `status_t`, результат отдают через параметры.
 
-## Сборка
-`gcc -std=c99 -Wall -Wextra -pedantic -o task1 main.c`
+## Сборка из каталога задания
+`cc -std=c99 -Wall -Wextra -pedantic -Werror -o task1 main.c`
 
 ## Тесты
 | Команда | Результат |
