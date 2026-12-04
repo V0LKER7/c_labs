@@ -1,8 +1,10 @@
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef enum {
     STATUS_OK,
@@ -15,7 +17,46 @@ typedef enum {
     STATUS_NONFINITE_RESULT
 } status_t;
 
-status_t shift_polynomial(double eps, double a, double **result, int degree, ...)
+static int parse_double(const char *text, double *value)
+{
+    char *end;
+    if (text[0] == '\0' || strchr("+-0123456789.", text[0]) == NULL ||
+        strpbrk(text, "xX") != NULL) {
+        return 0;
+    }
+    *value = strtod(text, &end);
+    if (end == text || *end != '\0' || !isfinite(*value)) {
+        return 0;
+    }
+    if (*value == 0.0) {
+        /* Distinguish genuine zero from a nonzero significand rounded to zero. */
+        for (; *text != '\0' && *text != 'e' && *text != 'E'; text++) {
+            if (*text >= '1' && *text <= '9') {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int matches_degree(const char *text, int expected)
+{
+    if (*text == '\0') {
+        return 0;
+    }
+    int degree = 0;
+    for (; *text >= '0' && *text <= '9'; text++) {
+        int digit = *text - '0';
+        if (degree > expected / 10 || (degree == expected / 10 && digit > expected % 10)) {
+            return 0;
+        }
+        degree = degree * 10 + digit;
+    }
+    return *text == '\0' && degree == expected;
+}
+
+static status_t shift_coefficients(double eps, double a, double **result, int degree,
+                                   char *const *inputs, va_list *args)
 {
     if (result == NULL) {
         return STATUS_NULL_ARGUMENT;
@@ -37,21 +78,19 @@ status_t shift_polynomial(double eps, double a, double **result, int degree, ...
     if (coefficients == NULL) {
         return STATUS_NO_MEMORY;
     }
-    size_t i = 0;
-    va_list args;
-    va_start(args, degree);
-    for (; i < size; i++) {
-        coefficients[i] = va_arg(args, double);
+    for (size_t i = 0; i < size; i++) {
+        if (inputs == NULL) {
+            coefficients[i] = va_arg(*args, double);
+        } else if (!parse_double(inputs[i], &coefficients[i])) {
+            free(coefficients);
+            return STATUS_INVALID_COEFFICIENT;
+        }
         if (!isfinite(coefficients[i])) {
-            break;
+            free(coefficients);
+            return STATUS_INVALID_COEFFICIENT;
         }
     }
-    va_end(args);
-    if (i != size) {
-        free(coefficients);
-        return STATUS_INVALID_COEFFICIENT;
-    }
-    for (i = 0; i < size; i++) {
+    for (size_t i = 0; i < size; i++) {
         for (size_t j = size - 1; j > i; j--) {
             coefficients[j - 1] += a * coefficients[j];
         }
@@ -65,6 +104,15 @@ status_t shift_polynomial(double eps, double a, double **result, int degree, ...
     }
     *result = coefficients;
     return STATUS_OK;
+}
+
+status_t shift_polynomial(double eps, double a, double **result, int degree, ...)
+{
+    va_list args;
+    va_start(args, degree);
+    status_t status = shift_coefficients(eps, a, result, degree, NULL, &args);
+    va_end(args);
+    return status;
 }
 
 static const char *status_message(status_t status)
@@ -81,7 +129,7 @@ static const char *status_message(status_t status)
     case STATUS_INVALID_CENTER:
         return "shift center must be finite";
     case STATUS_INVALID_COEFFICIENT:
-        return "coefficients must be finite";
+        return "coefficients must be finite decimal numbers and must not underflow to zero";
     case STATUS_NONFINITE_RESULT:
         return "shift produced a non-finite coefficient";
     default:
@@ -89,55 +137,36 @@ static const char *status_message(status_t status)
     }
 }
 
-static void print_coefficients(const char *title, const double *coefficients, int degree)
+int main(int argc, char **argv)
 {
-    printf("%s:", title);
-    for (int i = 0; i <= degree; i++) {
-        printf(" g%d=%g", i, coefficients[i]);
+    if (argc < 5) {
+        fprintf(stderr, "Usage: %s EPS A DEGREE F0 [F1 ... Fn]\n", argc > 0 ? argv[0] : "task");
+        return EXIT_FAILURE;
     }
-    printf("\n");
-}
-
-int main(void)
-{
+    int degree = argc - 5;
+    if (!matches_degree(argv[3], degree)) {
+        fprintf(stderr, "Error: DEGREE must be a nonnegative decimal integer matching the coefficient count minus one\n");
+        return EXIT_FAILURE;
+    }
+    double eps, a;
+    if (!parse_double(argv[1], &eps) || eps < 0.0) {
+        fprintf(stderr, "Error: EPS must be a finite nonnegative decimal and must not underflow to zero\n");
+        return EXIT_FAILURE;
+    }
+    if (!parse_double(argv[2], &a)) {
+        fprintf(stderr, "Error: A must be a finite decimal and must not underflow to zero\n");
+        return EXIT_FAILURE;
+    }
     double *result = NULL;
-
-    status_t status = shift_polynomial(1e-9, 1.0, &result, 2, 1.0, 2.0, 3.0);
+    status_t status = shift_coefficients(eps, a, &result, degree, argv + 4, NULL);
     if (status != STATUS_OK) {
         fprintf(stderr, "Error: %s\n", status_message(status));
-        return 1;
+        return EXIT_FAILURE;
     }
-    print_coefficients("1 + 2x + 3x^2 at a=1", result, 2);
-    free(result);
-    result = NULL;
-
-    status = shift_polynomial(1e-9, 2.0, &result, 3, 1.0, -2.0, 0.0, 1.0);
-    if (status != STATUS_OK) {
-        fprintf(stderr, "Error: %s\n", status_message(status));
-        return 1;
+    for (int i = 0; i <= degree; i++) {
+        printf("%s%.*g", i == 0 ? "" : " ", DECIMAL_DIG, result[i]);
     }
-    print_coefficients("1 - 2x + x^3 at a=2", result, 3);
+    putchar('\n');
     free(result);
-    result = NULL;
-
-    status = shift_polynomial(1e-9, 0.5, &result, 2, 0.0, 0.0, 1.0);
-    if (status != STATUS_OK) {
-        fprintf(stderr, "Error: %s\n", status_message(status));
-        return 1;
-    }
-    print_coefficients("x^2 at a=0.5", result, 2);
-    free(result);
-    result = NULL;
-
-    status = shift_polynomial(1e-9, 1.0, &result, 0, 5.0);
-    if (status != STATUS_OK) {
-        fprintf(stderr, "Error: %s\n", status_message(status));
-        return 1;
-    }
-    print_coefficients("constant 5 at a=1", result, 0);
-    free(result);
-    result = NULL;
-    status = shift_polynomial(1e-9, 1.0, &result, -1);
-    printf("negative degree: %s\n", status_message(status));
-    return 0;
+    return EXIT_SUCCESS;
 }

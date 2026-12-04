@@ -115,7 +115,37 @@ static int has_finite_representation(char *digits, long power, int base)
     return 1;
 }
 
-status_t check_finite_representation(double eps, int base, size_t count, int **answers, ...)
+static int parse_base(const char *text, int *base)
+{
+    int value = 0;
+    for (; *text >= '0' && *text <= '9'; text++) {
+        int digit = *text - '0';
+        if (value > (INT_MAX - digit) / 10) {
+            return 0;
+        }
+        value = value * 10 + digit;
+    }
+    if (*text != '\0' || value < 2) {
+        return 0;
+    }
+    *base = value;
+    return 1;
+}
+
+static int parse_fraction(const char *text, double *value)
+{
+    char *end;
+    /* strtod also accepts whitespace and hexadecimal; CLI fractions are decimal. */
+    if (text[0] == '\0' || strchr("+-0123456789.", text[0]) == NULL ||
+        strpbrk(text, "xX") != NULL) {
+        return 0;
+    }
+    *value = strtod(text, &end);
+    return end != text && *end == '\0';
+}
+
+static status_t check_fractions(double eps, int base, size_t count, int **answers,
+                                char *const *fractions, va_list *args)
 {
     if (answers == NULL) {
         return STATUS_NULL_ARGUMENT;
@@ -134,10 +164,14 @@ status_t check_finite_representation(double eps, int base, size_t count, int **a
         return STATUS_NO_MEMORY;
     }
     status_t status = STATUS_OK;
-    va_list args;
-    va_start(args, answers);
     for (size_t i = 0; i < count && status == STATUS_OK; i++) {
-        double value = va_arg(args, double);
+        double value;
+        if (fractions == NULL) {
+            value = va_arg(*args, double);
+        } else if (!parse_fraction(fractions[i], &value)) {
+            status = STATUS_INVALID_NUMBER;
+            break;
+        }
         if (!(value > 0.0 && value < 1.0)) {
             status = STATUS_INVALID_NUMBER;
         } else {
@@ -149,13 +183,21 @@ status_t check_finite_representation(double eps, int base, size_t count, int **a
             }
         }
     }
-    va_end(args);
     if (status != STATUS_OK) {
         free(output);
         return status;
     }
     *answers = output;
     return STATUS_OK;
+}
+
+status_t check_finite_representation(double eps, int base, size_t count, int **answers, ...)
+{
+    va_list args;
+    va_start(args, answers);
+    status_t status = check_fractions(eps, base, count, answers, NULL, &args);
+    va_end(args);
+    return status;
 }
 
 static const char *status_message(status_t status)
@@ -170,7 +212,7 @@ static const char *status_message(status_t status)
     case STATUS_INVALID_EPSILON:
         return "epsilon must be in (0; 1)";
     case STATUS_INVALID_NUMBER:
-        return "number must be in (0; 1)";
+        return "expected a decimal fraction that converts to a double in (0; 1)";
     case STATUS_PRECISION_LOST:
         return "cannot recover a round-trip decimal";
     default:
@@ -178,29 +220,27 @@ static const char *status_message(status_t status)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    int *answers = NULL;
-    const double values[] = {0.5, 0.1, 0.25, 0.333333333333, 0.125, 0.2, 0.375, 0.123456};
-    const int bases[] = {2, 3, 10, 12};
-    for (size_t b = 0; b < 4; b++) {
-        status_t status = check_finite_representation(1e-9, bases[b], 8, &answers, values[0], values[1],
-                                                      values[2], values[3], values[4], values[5],
-                                                      values[6], values[7]);
-        if (status != STATUS_OK) {
-            fprintf(stderr, "Error: %s\n", status_message(status));
-            return 1;
-        }
-        printf("base %d:\n", bases[b]);
-        for (size_t i = 0; i < 8; i++) {
-            printf("  %.12g -> %s\n", values[i], answers[i] ? "finite" : "infinite");
-        }
-        free(answers);
-        answers = NULL;
+    if (argc < 3) {
+        fprintf(stderr, "Usage: %s BASE FRACTION [FRACTION ...]\n", argc > 0 ? argv[0] : "task");
+        return EXIT_FAILURE;
     }
-    printf("invalid number: %s\n",
-           status_message(check_finite_representation(1e-9, 10, 1, &answers, 1.5)));
-    printf("invalid base: %s\n",
-           status_message(check_finite_representation(1e-9, 1, 1, &answers, 0.5)));
-    return 0;
+    int base;
+    if (!parse_base(argv[1], &base)) {
+        fprintf(stderr, "Error: BASE must be a decimal integer in 2..%d\n", INT_MAX);
+        return EXIT_FAILURE;
+    }
+    int *answers = NULL;
+    size_t count = (size_t)(argc - 2);
+    status_t status = check_fractions(1e-9, base, count, &answers, argv + 2, NULL);
+    if (status != STATUS_OK) {
+        fprintf(stderr, "Error: %s\n", status_message(status));
+        return EXIT_FAILURE;
+    }
+    for (size_t i = 0; i < count; i++) {
+        puts(answers[i] ? "finite" : "infinite");
+    }
+    free(answers);
+    return EXIT_SUCCESS;
 }

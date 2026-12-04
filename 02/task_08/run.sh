@@ -14,8 +14,13 @@ if [ "$#" -eq 1 ]; then
     fi
 fi
 
-if [ "$#" -gt 0 ]; then
-    exec "$program" "$@"
+if [ "$#" -eq 0 ]; then
+    fixture="$task_dir/examples/demo-args.txt"
+    if ! IFS=$' \t' read -r -a demo_args < "$fixture" || [ -z "${demo_args[0]:-}" ]; then
+        printf 'Error: expected a line of arguments in %s\n' "$fixture" >&2
+        exit 1
+    fi
+    set -- "${demo_args[@]}"
 fi
 
-exec "$program"
+exec "$program" "$@"

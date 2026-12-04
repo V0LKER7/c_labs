@@ -103,7 +103,9 @@ static char *copy_string(const char *text)
     return copy;
 }
 
-status_t sum_in_base(char **result, int base, size_t count, ...)
+/* CLI and variadic callers supply the same sequence of numbers. */
+static status_t sum_numbers(char **result, int base, size_t count,
+                            char *const *numbers, va_list *args)
 {
     if (result == NULL) {
         return STATUS_NULL_ARGUMENT;
@@ -116,10 +118,8 @@ status_t sum_in_base(char **result, int base, size_t count, ...)
         return STATUS_NO_MEMORY;
     }
     status_t status = STATUS_OK;
-    va_list args;
-    va_start(args, count);
     for (size_t i = 0; i < count && status == STATUS_OK; i++) {
-        const char *number = va_arg(args, const char *);
+        const char *number = numbers != NULL ? numbers[i] : va_arg(*args, const char *);
         char *next = NULL;
         status = add_in_columns(total, number, base, &next);
         if (status == STATUS_OK) {
@@ -127,13 +127,21 @@ status_t sum_in_base(char **result, int base, size_t count, ...)
             total = next;
         }
     }
-    va_end(args);
     if (status != STATUS_OK) {
         free(total);
         return status;
     }
     *result = total;
     return STATUS_OK;
+}
+
+status_t sum_in_base(char **result, int base, size_t count, ...)
+{
+    va_list args;
+    va_start(args, count);
+    status_t status = sum_numbers(result, base, count, NULL, &args);
+    va_end(args);
+    return status;
 }
 
 static const char *status_message(status_t status)
@@ -146,52 +154,32 @@ static const char *status_message(status_t status)
     case STATUS_INVALID_BASE:
         return "base must be in range 2..36";
     case STATUS_INVALID_NUMBER:
-        return "invalid digit in number";
+        return "expected a nonempty number with digits in the specified base";
     default:
         return "unknown error";
     }
 }
 
-static void show(const char *title, status_t status, const char *value)
+int main(int argc, char **argv)
 {
-    if (status == STATUS_OK) {
-        printf("%s = %s\n", title, value);
-    } else {
-        printf("%s: error: %s\n", title, status_message(status));
+    if (argc < 3) {
+        fprintf(stderr, "Usage: %s BASE N1 [N2 ...]\n", argc > 0 ? argv[0] : "task");
+        return EXIT_FAILURE;
     }
-}
-
-int main(void)
-{
+    char *end;
+    const char *text = argv[1];
+    long base = strtol(text, &end, 10);
+    if (text[0] < '0' || text[0] > '9' || *end != '\0' || base < 2 || base > 36) {
+        fprintf(stderr, "Error: BASE must be a decimal integer in 2..36\n");
+        return EXIT_FAILURE;
+    }
     char *result = NULL;
-    status_t status = sum_in_base(&result, 16, 3, (const char *)"FF", (const char *)"1", (const char *)"a0");
-    show("base 16: FF + 1 + a0", status, result);
+    status_t status = sum_numbers(&result, (int)base, (size_t)(argc - 2), argv + 2, NULL);
+    if (status != STATUS_OK) {
+        fprintf(stderr, "Error: %s\n", status_message(status));
+        return EXIT_FAILURE;
+    }
+    puts(result);
     free(result);
-    result = NULL;
-
-    status = sum_in_base(&result, 2, 3, (const char *)"1010", (const char *)"0110", (const char *)"1");
-    show("base 2: 1010 + 0110 + 1", status, result);
-    free(result);
-    result = NULL;
-
-    status = sum_in_base(&result, 10, 2, (const char *)"99999999999999999999999999999999", (const char *)"1");
-    show("base 10: 99...9 (32 digits) + 1", status, result);
-    free(result);
-    result = NULL;
-
-    status = sum_in_base(&result, 36, 2, (const char *)"ZZZ", (const char *)"1");
-    show("base 36: ZZZ + 1", status, result);
-    free(result);
-    result = NULL;
-
-    status = sum_in_base(&result, 10, 2, (const char *)"000", (const char *)"0000");
-    show("base 10: 000 + 0000", status, result);
-    free(result);
-    result = NULL;
-
-    status = sum_in_base(&result, 8, 2, (const char *)"17", (const char *)"8");
-    show("base 8: 17 + 8", status, result);
-    status = sum_in_base(&result, 40, 1, (const char *)"1");
-    show("base 40", status, result);
-    return 0;
+    return EXIT_SUCCESS;
 }
