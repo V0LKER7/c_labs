@@ -12,136 +12,154 @@ typedef enum {
     STATUS_INVALID_NUMBER
 } status_t;
 
-static int digit_value(char c)
+static int valid_base(long base)
 {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'z') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'Z') {
-        return c - 'A' + 10;
-    }
+    return base >= 2 && base <= 36;
+}
+
+static int digit_value(char digit)
+{
+    if (digit >= '0' && digit <= '9')
+        return digit - '0';
+    if (digit >= 'A' && digit <= 'Z')
+        return digit - 'A' + 10;
+    if (digit >= 'a' && digit <= 'z')
+        return digit - 'a' + 10;
     return -1;
 }
 
 static char digit_char(int value)
 {
-    return (char)(value < 10 ? '0' + value : 'A' + value - 10);
+    const char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    return digits[value];
 }
 
 static status_t validate_number(const char *number, int base)
 {
-    if (number == NULL) {
+    if (!number)
         return STATUS_NULL_ARGUMENT;
-    }
-    if (*number == '\0') {
+    if (number[0] == '\0')
         return STATUS_INVALID_NUMBER;
-    }
-    for (; *number != '\0'; number++) {
-        int digit = digit_value(*number);
-        if (digit < 0 || digit >= base) {
+
+    for (size_t i = 0; number[i] != '\0'; ++i) {
+        int digit = digit_value(number[i]);
+        if (digit < 0 || digit >= base)
             return STATUS_INVALID_NUMBER;
-        }
     }
     return STATUS_OK;
+}
+
+static void reverse_digits(char *digits, size_t length)
+{
+    for (size_t left = 0; left < length / 2; ++left) {
+        size_t right = length - 1 - left;
+        char saved = digits[left];
+        digits[left] = digits[right];
+        digits[right] = saved;
+    }
 }
 
 status_t add_in_columns(const char *left, const char *right, int base, char **result)
 {
-    if (result == NULL) {
+    if (!result)
         return STATUS_NULL_ARGUMENT;
-    }
-    if (base < 2 || base > 36) {
+    if (!valid_base(base))
         return STATUS_INVALID_BASE;
-    }
+
     status_t status = validate_number(left, base);
-    if (status == STATUS_OK) {
-        status = validate_number(right, base);
-    }
-    if (status != STATUS_OK) {
+    if (status != STATUS_OK)
         return status;
-    }
-    size_t left_length = strlen(left);
-    size_t right_length = strlen(right);
-    size_t max_length = left_length > right_length ? left_length : right_length;
-    if (max_length > SIZE_MAX - 2) {
+    status = validate_number(right, base);
+    if (status != STATUS_OK)
+        return status;
+
+    size_t left_remaining = strlen(left);
+    size_t right_remaining = strlen(right);
+    size_t max_digits = left_remaining > right_remaining ? left_remaining : right_remaining;
+    if (max_digits > SIZE_MAX - 2)
         return STATUS_NO_MEMORY;
-    }
-    char *digits = malloc(max_length + 2);
-    if (digits == NULL) {
+    char *sum = malloc(max_digits + 2);
+    if (!sum)
         return STATUS_NO_MEMORY;
-    }
-    size_t start = max_length + 1;
-    digits[start] = '\0';
+
+    size_t sum_length = 0;
     int carry = 0;
-    for (size_t i = 0; i < max_length; i++) {
-        int left_digit = left_length > 0 ? digit_value(left[--left_length]) : 0;
-        int right_digit = right_length > 0 ? digit_value(right[--right_length]) : 0;
-        int sum = left_digit + right_digit + carry;
-        digits[--start] = digit_char(sum % base);
-        carry = sum / base;
+    while (left_remaining > 0 || right_remaining > 0) {
+        int column_sum = carry;
+        if (left_remaining > 0) {
+            --left_remaining;
+            column_sum += digit_value(left[left_remaining]);
+        }
+        if (right_remaining > 0) {
+            --right_remaining;
+            column_sum += digit_value(right[right_remaining]);
+        }
+        sum[sum_length] = digit_char(column_sum % base);
+        ++sum_length;
+        carry = column_sum / base;
     }
     if (carry != 0) {
-        digits[--start] = digit_char(carry);
+        sum[sum_length] = digit_char(carry);
+        ++sum_length;
     }
-    while (start < max_length && digits[start] == '0') {
-        start++;
-    }
-    memmove(digits, digits + start, max_length + 2 - start);
-    *result = digits;
+    while (sum_length > 1 && sum[sum_length - 1] == '0')
+        --sum_length;
+    reverse_digits(sum, sum_length);
+    sum[sum_length] = '\0';
+
+    *result = sum;
     return STATUS_OK;
 }
 
-static char *copy_string(const char *text)
+static char *new_zero(void)
 {
-    char *copy = malloc(strlen(text) + 1);
-    if (copy != NULL) {
-        strcpy(copy, text);
+    char *zero = malloc(sizeof "0");
+    if (zero) {
+        zero[0] = '0';
+        zero[1] = '\0';
     }
-    return copy;
+    return zero;
 }
 
-/* CLI and variadic callers supply the same sequence of numbers. */
-static status_t sum_numbers(char **result, int base, size_t count,
-                            char *const *numbers, va_list *args)
+static status_t add_to_total(char **total, const char *number, int base)
 {
-    if (result == NULL) {
+    char *next_total = NULL;
+    status_t status = add_in_columns(*total, number, base, &next_total);
+    if (status == STATUS_OK) {
+        free(*total);
+        *total = next_total;
+    }
+    return status;
+}
+
+status_t sum_in_base(char **result, int base, size_t count, ...)
+{
+    if (!result)
         return STATUS_NULL_ARGUMENT;
-    }
-    if (base < 2 || base > 36) {
+    if (!valid_base(base))
         return STATUS_INVALID_BASE;
-    }
-    char *total = copy_string("0");
-    if (total == NULL) {
+
+    char *total = new_zero();
+    if (!total)
         return STATUS_NO_MEMORY;
-    }
+
+    va_list numbers;
+    va_start(numbers, count);
     status_t status = STATUS_OK;
-    for (size_t i = 0; i < count && status == STATUS_OK; i++) {
-        const char *number = numbers != NULL ? numbers[i] : va_arg(*args, const char *);
-        char *next = NULL;
-        status = add_in_columns(total, number, base, &next);
-        if (status == STATUS_OK) {
-            free(total);
-            total = next;
-        }
+    for (size_t i = 0; i < count; ++i) {
+        const char *number = va_arg(numbers, const char *);
+        status = add_to_total(&total, number, base);
+        if (status != STATUS_OK)
+            break;
     }
+    va_end(numbers);
+
     if (status != STATUS_OK) {
         free(total);
         return status;
     }
     *result = total;
     return STATUS_OK;
-}
-
-status_t sum_in_base(char **result, int base, size_t count, ...)
-{
-    va_list args;
-    va_start(args, count);
-    status_t status = sum_numbers(result, base, count, NULL, &args);
-    va_end(args);
-    return status;
 }
 
 static const char *status_message(status_t status)
@@ -166,20 +184,30 @@ int main(int argc, char **argv)
         fprintf(stderr, "Usage: %s BASE N1 [N2 ...]\n", argc > 0 ? argv[0] : "task");
         return EXIT_FAILURE;
     }
+
+    const char *base_text = argv[1];
     char *end;
-    const char *text = argv[1];
-    long base = strtol(text, &end, 10);
-    if (text[0] < '0' || text[0] > '9' || *end != '\0' || base < 2 || base > 36) {
-        fprintf(stderr, "Error: BASE must be a decimal integer in 2..36\n");
+    long base = strtol(base_text, &end, 10);
+    if (base_text[0] < '0' || base_text[0] > '9' || *end != '\0' || !valid_base(base)) {
+        fputs("Error: BASE must be a decimal integer in 2..36\n", stderr);
         return EXIT_FAILURE;
     }
-    char *result = NULL;
-    status_t status = sum_numbers(&result, (int)base, (size_t)(argc - 2), argv + 2, NULL);
-    if (status != STATUS_OK) {
-        fprintf(stderr, "Error: %s\n", status_message(status));
+
+    char *total = new_zero();
+    if (!total) {
+        fprintf(stderr, "Error: %s\n", status_message(STATUS_NO_MEMORY));
         return EXIT_FAILURE;
     }
-    puts(result);
-    free(result);
+    for (int i = 2; i < argc; ++i) {
+        status_t status = add_to_total(&total, argv[i], (int)base);
+        if (status != STATUS_OK) {
+            fprintf(stderr, "Error: %s\n", status_message(status));
+            free(total);
+            return EXIT_FAILURE;
+        }
+    }
+
+    puts(total);
+    free(total);
     return EXIT_SUCCESS;
 }
