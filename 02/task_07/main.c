@@ -127,13 +127,10 @@ static status_t cholesky(const double *matrix, size_t n, double eps, long double
     return STATUS_OK;
 }
 
-status_t norm_matrix(const double *coords, size_t dimension, const void *params, double *result)
+static status_t prepare_matrix_norm(const matrix_norm_params_t *settings, size_t dimension,
+                                    long double **lower)
 {
-    if (coords == NULL || params == NULL || result == NULL) {
-        return STATUS_NULL_ARGUMENT;
-    }
-    const matrix_norm_params_t *settings = params;
-    if (settings->matrix == NULL) {
+    if (settings == NULL || settings->matrix == NULL) {
         return STATUS_NULL_ARGUMENT;
     }
     if (dimension == 0 || !isfinite(settings->eps) || settings->eps < 0.0) {
@@ -142,18 +139,28 @@ status_t norm_matrix(const double *coords, size_t dimension, const void *params,
     if (dimension > SIZE_MAX / sizeof(long double) / dimension) {
         return STATUS_NO_MEMORY;
     }
+    *lower = malloc(dimension * dimension * sizeof(**lower));
+    if (*lower == NULL) {
+        return STATUS_NO_MEMORY;
+    }
+    status_t status = cholesky(settings->matrix, dimension, settings->eps, *lower);
+    if (status != STATUS_OK) {
+        free(*lower);
+        *lower = NULL;
+    }
+    return status;
+}
+
+static status_t norm_matrix_prepared(const double *coords, size_t dimension,
+                                     const long double *lower, double *result)
+{
     double scale;
     status_t status = norm_inf(coords, dimension, NULL, &scale);
     if (status != STATUS_OK) {
         return status;
     }
-    long double *lower = malloc(dimension * dimension * sizeof(*lower));
-    if (lower == NULL) {
-        return STATUS_NO_MEMORY;
-    }
-    status = cholesky(settings->matrix, dimension, settings->eps, lower);
     long double length = 0.0L;
-    if (status == STATUS_OK && scale > 0.0) {
+    if (scale > 0.0) {
         for (size_t j = 0; j < dimension; j++) {
             long double component = 0.0L;
             for (size_t i = j; i < dimension; i++) {
@@ -163,13 +170,24 @@ status_t norm_matrix(const double *coords, size_t dimension, const void *params,
         }
         length *= scale;
         if (!isfinite(length) || length > DBL_MAX) {
-            status = STATUS_INVALID_ARGUMENT;
+            return STATUS_INVALID_ARGUMENT;
         }
     }
-    free(lower);
-    if (status == STATUS_OK) {
-        *result = (double)length;
+    *result = (double)length;
+    return STATUS_OK;
+}
+
+status_t norm_matrix(const double *coords, size_t dimension, const void *params, double *result)
+{
+    if (coords == NULL || params == NULL || result == NULL) {
+        return STATUS_NULL_ARGUMENT;
     }
+    long double *lower = NULL;
+    status_t status = prepare_matrix_norm(params, dimension, &lower);
+    if (status == STATUS_OK) {
+        status = norm_matrix_prepared(coords, dimension, lower, result);
+    }
+    free(lower);
     return status;
 }
 
@@ -188,19 +206,31 @@ static status_t compute_norm_result(const vector_t *vectors, size_t vector_count
                                     norm_fn_t function, const void *params, double eps,
                                     double *lengths, norm_result_t *result)
 {
-    double max_length = 0.0;
-    for (size_t i = 0; i < vector_count; i++) {
-        status_t status = function(vectors[i].coords, dimension, params, &lengths[i]);
+    long double *lower = NULL;
+    if (function == norm_matrix) {
+        status_t status = prepare_matrix_norm(params, dimension, &lower);
         if (status != STATUS_OK) {
             return status;
         }
+    }
+    double max_length = 0.0;
+    for (size_t i = 0; i < vector_count; i++) {
+        status_t status = lower != NULL
+            ? norm_matrix_prepared(vectors[i].coords, dimension, lower, &lengths[i])
+            : function(vectors[i].coords, dimension, params, &lengths[i]);
+        if (status != STATUS_OK) {
+            free(lower);
+            return status;
+        }
         if (!isfinite(lengths[i]) || lengths[i] < 0.0) {
+            free(lower);
             return STATUS_INVALID_ARGUMENT;
         }
         if (lengths[i] > max_length) {
             max_length = lengths[i];
         }
     }
+    free(lower);
     size_t count = 0;
     for (size_t i = 0; i < vector_count; i++) {
         if (max_length - lengths[i] <= eps) {
